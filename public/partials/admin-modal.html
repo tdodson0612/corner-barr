@@ -30,6 +30,7 @@
                 <button type="button" class="admin-tab" id="adminTabCategories">Categories</button>
                 <button type="button" class="admin-tab" id="adminTabReviews">Reviews</button>
                 <button type="button" class="admin-tab" id="adminTabSubscriptions">Subscriptions</button>
+                <button type="button" class="admin-tab" id="adminTabDiscounts">Discounts</button>
             </div>
 
             <div
@@ -241,6 +242,49 @@
                 </div>
 
                 <button type="button" class="primary-button" id="adminAddSubscriptionButton">Add Subscription Box</button>
+
+            </div>
+
+            <div class="admin-shipping-section hidden" id="adminDiscountsSection">
+
+                <h3>Discount Codes</h3>
+                <p class="checkout-note">
+                    Customers type a code at checkout to get money off. The discount comes off the items only
+                    (never shipping), and only one code can be used per order. Codes don't work on subscription boxes.
+                </p>
+                <p class="checkout-note">
+                    Ideas: <strong>WELCOME10</strong> as the welcome code (10% off a new account's first order),
+                    <strong>VALENTINE15</strong> with start and end dates for a holiday sale, or a code for a sponsor
+                    like <strong>SARAH10</strong>. Each code shows how many times it was used and how much it sold,
+                    so you can see how a sponsor is doing.
+                </p>
+                <p class="checkout-note">
+                    New codes start <strong>OFF</strong>. Fill in the settings, check <strong>On</strong>, and tap Save.
+                </p>
+
+                <div id="adminDiscountsList"></div>
+
+                <h3>Add a Discount Code</h3>
+
+                <div class="form-group">
+                    <label for="adminNewDiscountCode">Code (what customers type)</label>
+                    <input id="adminNewDiscountCode" type="text" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. WELCOME10">
+                </div>
+
+                <div class="form-group">
+                    <label for="adminNewDiscountType">Type</label>
+                    <select id="adminNewDiscountType">
+                        <option value="percent">Percent off (%)</option>
+                        <option value="amount">Dollars off ($)</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="adminNewDiscountValue">How much off</label>
+                    <input id="adminNewDiscountValue" type="number" min="1" step="1" placeholder="e.g. 10">
+                </div>
+
+                <button type="button" class="primary-button" id="adminAddDiscountButton">Add Code</button>
 
             </div>
 

@@ -16,6 +16,8 @@ const { createNotification, notifyOrderStatusChange, notifyOrderReceived, notify
 const { getSimilarProducts, getRecommendationsForUser } = require("./data/recommendations");
 const { emailOwnerNewOrder, emailCustomerOrderReceived, emailCustomerShipped } = require("./data/email");
 const { createSubscriptionBilling, registerSubscriptionBillingRoutes } = require("./data/subscriptionBilling");
+const { createDiscountHelpers, registerDiscountRoutes, orderTotals, paypalAmount, orderMoneyColumns } = require("./data/discounts");
+const discountHelpers = createDiscountHelpers({ supabaseAdmin });
 
 const app = express();
 app.use(express.json());
@@ -1181,7 +1183,7 @@ app.delete("/api/admin/products/:id/images/:imageId", requireOwner, async (req, 
 
 app.post("/api/orders", async (req, res) => {
     try {
-        const { cart, shippingMethodId, saveWallet } = req.body;
+        const { cart, shippingMethodId, saveWallet, discountCode, customerEmail } = req.body;
 
         // Fail fast with a clear message if something's already sold out —
         // this is a courtesy check only. The real, race-proof enforcement
@@ -1201,7 +1203,18 @@ app.post("/api/orders", async (req, res) => {
         const { total, lines, categoryTotals } = await priceCart(cart);
         const { shippingCost } = await resolveShippingCost(categoryTotals, shippingMethodId);
 
-        const grandTotal = Math.round((total + shippingCost) * 100) / 100;
+        // Discount code (if any). Checked here, on the server, so the
+        // amount PayPal charges can't be changed from the browser.
+        const discountAuth = await getAuthContext(req);
+        const discount = await discountHelpers.resolveDiscount({
+            rawCode: discountCode,
+            itemsTotal: total,
+            userId: discountAuth ? discountAuth.user.id : null,
+            email: customerEmail,
+            checkLimits: true
+        });
+
+        const totals = orderTotals(total, shippingCost, discount);
 
         const accessToken = await getPayPalAccessToken();
 
@@ -1253,20 +1266,7 @@ app.post("/api/orders", async (req, res) => {
                 ...vaultPaymentSource,
                 purchase_units: [
                     {
-                        amount: {
-                            currency_code: "USD",
-                            value: grandTotal.toFixed(2),
-                            breakdown: {
-                                item_total: {
-                                    currency_code: "USD",
-                                    value: total.toFixed(2)
-                                },
-                                shipping: {
-                                    currency_code: "USD",
-                                    value: shippingCost.toFixed(2)
-                                }
-                            }
-                        },
+                        amount: paypalAmount(totals),
                         items: lines.map(line => ({
                             name: line.name.substring(0, 127),
                             unit_amount: {
@@ -1295,7 +1295,7 @@ app.post("/api/orders", async (req, res) => {
         res.json({ id: order.id });
     } catch (err) {
         console.error(err);
-        res.status(400).json({ error: err.message || "Could not create order." });
+        res.status(400).json({ error: err.message || "Could not create order.", ...(err && err.isDiscountError ? { discountError: true } : {}) });
     }
 });
 
@@ -1307,7 +1307,7 @@ app.post("/api/orders", async (req, res) => {
 app.post("/api/orders/:orderID/capture", async (req, res) => {
     try {
         const { orderID } = req.params;
-        const { cart, customer, shippingMethodId } = req.body;
+        const { cart, customer, shippingMethodId, discountCode } = req.body;
 
         // Defense in depth: the checkout form already marks address fields
         // "required" in the browser, so this should only ever catch a
@@ -1322,6 +1322,21 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
         // protects against a stale/tampered cart or shipping selection.
         const { total, lines, categoryTotals } = await priceCart(cart);
         const { shippingCost, shippingMethodName } = await resolveShippingCost(categoryTotals, shippingMethodId);
+
+        // Same discount the customer saw when they started paying. Limits
+        // (uses, dates) aren't re-checked here because PayPal has already
+        // approved this amount. If the code was switched off in between,
+        // this stops BEFORE any money is taken.
+        const captureAuth = await getAuthContext(req);
+        const discount = await discountHelpers.resolveDiscount({
+            rawCode: discountCode,
+            itemsTotal: total,
+            userId: captureAuth ? captureAuth.user.id : null,
+            email: customer?.email,
+            checkLimits: false
+        });
+
+        const totals = orderTotals(total, shippingCost, discount);
 
         const accessToken = await getPayPalAccessToken();
 
@@ -1378,7 +1393,7 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
         // they can see it in their order history. Guests (not logged in)
         // still get a working order — it just won't show up under anyone's
         // account, since there isn't one.
-        const auth = await getAuthContext(req);
+        const auth = captureAuth;
 
         const { data: insertedOrder, error: insertError } = await supabaseAdmin
             .from("orders")
@@ -1391,8 +1406,7 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
                 ...buildAddressColumns(customer),
                 paypal_order_id: orderID,
                 paypal_capture_status: capture.status || null,
-                subtotal: total,
-                shipping_cost: shippingCost,
+                ...orderMoneyColumns(totals, discount, capture, orderID),
                 shipping_method_name: shippingMethodName,
                 items: lines
             })
@@ -1432,7 +1446,7 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
         res.json(capture);
     } catch (err) {
         console.error(err);
-        res.status(400).json({ error: err.message || "Could not capture order." });
+        res.status(400).json({ error: err.message || "Could not capture order.", ...(err && err.isDiscountError ? { discountError: true } : {}) });
     }
 });
 
@@ -2183,7 +2197,7 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
 
     try {
 
-        const { cart, customer, shippingMethodId, savedMethodId } = req.body;
+        const { cart, customer, shippingMethodId, savedMethodId, discountCode } = req.body;
 
         const addressErrors = validateShippingAddress(customer);
 
@@ -2216,7 +2230,16 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
 
         const { total, lines, categoryTotals } = await priceCart(cart);
         const { shippingCost, shippingMethodName } = await resolveShippingCost(categoryTotals, shippingMethodId);
-        const grandTotal = Math.round((total + shippingCost) * 100) / 100;
+
+        const discount = await discountHelpers.resolveDiscount({
+            rawCode: discountCode,
+            itemsTotal: total,
+            userId: req.auth.user.id,
+            email: customer?.email,
+            checkLimits: true
+        });
+
+        const totals = orderTotals(total, shippingCost, discount);
 
         const accessToken = await getPayPalAccessToken();
 
@@ -2233,14 +2256,7 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
                 },
                 purchase_units: [
                     {
-                        amount: {
-                            currency_code: "USD",
-                            value: grandTotal.toFixed(2),
-                            breakdown: {
-                                item_total: { currency_code: "USD", value: total.toFixed(2) },
-                                shipping: { currency_code: "USD", value: shippingCost.toFixed(2) }
-                            }
-                        },
+                        amount: paypalAmount(totals),
                         items: lines.map(line => ({
                             name: line.name.substring(0, 127),
                             unit_amount: { currency_code: "USD", value: line.unitPrice.toFixed(2) },
@@ -2332,8 +2348,7 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
                 ...buildAddressColumns(customer),
                 paypal_order_id: order.id,
                 paypal_capture_status: capture.status || null,
-                subtotal: total,
-                shipping_cost: shippingCost,
+                ...orderMoneyColumns(totals, discount, capture, order.id),
                 shipping_method_name: shippingMethodName,
                 items: lines
             })
@@ -2364,7 +2379,7 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
 
     } catch (err) {
         console.error(err);
-        res.status(400).json({ error: err.message || "Could not complete this order." });
+        res.status(400).json({ error: err.message || "Could not complete this order.", ...(err && err.isDiscountError ? { discountError: true } : {}) });
     }
 
 });
@@ -2626,6 +2641,7 @@ require("./data/seo")(app, { supabaseAdmin });
 registerCategoryRoutes(app, { requireOwner, supabaseAdmin, helpers: categoryHelpers });
 require("./data/guestReviews")(app, { express, requireOwner, supabaseAdmin, createNotification });
 require("./data/subscriptions")(app, { requireOwner, supabaseAdmin });
+registerDiscountRoutes(app, { requireOwner, supabaseAdmin, getAuthContext, priceCart, helpers: discountHelpers });
 
 const subscriptionBilling = createSubscriptionBilling({
     supabaseAdmin,

@@ -5535,3 +5535,130 @@ main:focus {
         animation: none;
     }
 }
+
+
+/* =========================================
+   UPDATE 26: DISCOUNT CODES
+========================================= */
+
+.discount-section {
+    margin-top: 25px;
+}
+
+.discount-code-row {
+    display: flex;
+    gap: 10px;
+}
+
+.discount-code-row input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.discount-code-row input[type="text"]::placeholder {
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.discount-code-row .secondary-button {
+    flex: 0 0 auto;
+    min-height: 0;
+    padding: 0 22px;
+}
+
+.discount-code-row .secondary-button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.discount-applied {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid rgba(38, 56, 45, 0.35);
+    border-radius: 2px;
+    background: rgba(38, 56, 45, 0.07);
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.discount-remove-button,
+.discount-link-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.discount-remove-button {
+    flex: 0 0 auto;
+    font-size: 13px;
+}
+
+.discount-message {
+    min-height: 0;
+    margin-top: 8px;
+    font-size: 13px;
+}
+
+.discount-message:empty {
+    display: none;
+}
+
+.discount-message-error {
+    color: #a3392b;
+}
+
+.welcome-offer-note {
+    margin-top: 10px;
+}
+
+.checkout-summary-discount {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 20px;
+    font-size: 15px;
+}
+
+.welcome-offer-account-note {
+    margin: 4px 0 18px;
+    padding: 12px 14px;
+    border-left: 3px solid var(--wood-light);
+    background: rgba(196, 154, 108, 0.12);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+/* Manage Shop > Discounts: dropdowns, numbers and dates on the light background */
+#adminDiscountsSection select,
+#adminDiscountsSection input[type="number"],
+#adminDiscountsSection input[type="date"] {
+    width: 100%;
+    max-width: 420px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: #ffffff;
+    color: var(--charcoal);
+    font-family: inherit;
+    font-size: 14px;
+}
+
+.admin-discount-code {
+    margin-bottom: 6px;
+    font-family: var(--serif);
+    font-size: 24px;
+    letter-spacing: 1px;
+}
+
+.admin-discount-usage {
+    margin-bottom: 14px;
+}

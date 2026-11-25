@@ -600,7 +600,273 @@ function renderShippingOptions() {
 
 
 function updateCheckoutTotalDisplay() {
-    checkoutTotal.textContent = money(cartTotalAmount() + getShippingCost());
+
+    const discount = appliedDiscount ? Math.min(appliedDiscount.discountAmount, cartTotalAmount()) : 0;
+
+    checkoutTotal.textContent = money(Math.max(0, cartTotalAmount() - discount) + getShippingCost());
+
+    const discountRow = document.getElementById("checkoutDiscountRow");
+
+    if (discountRow) {
+        if (discount > 0) {
+            discountRow.querySelector("[data-discount-label]").textContent = `Discount (${appliedDiscount.code})`;
+            discountRow.querySelector("[data-discount-amount]").textContent = `-${money(discount)}`;
+            discountRow.classList.remove("hidden");
+        } else {
+            discountRow.classList.add("hidden");
+        }
+    }
+
+}
+
+
+/* =========================================
+   DISCOUNT CODES (checkout)
+   The server works out every discount. The browser only shows it.
+   One code per order; it comes off the items, not shipping.
+========================================= */
+
+let appliedDiscount = null;   // { code, discountAmount, offer } from the server
+let welcomeOffer = null;      // { active, offer, eligible, code } from the server
+let discountCheckCounter = 0;
+
+function checkoutEmailValue() {
+    const input = document.getElementById("customerEmail");
+    return input ? input.value.trim() : "";
+}
+
+function setDiscountMessage(text, isError) {
+
+    const el = document.getElementById("discountMessage");
+
+    if (!el) {
+        return;
+    }
+
+    el.textContent = text || "";
+    el.classList.toggle("discount-message-error", Boolean(isError && text));
+
+}
+
+function renderAppliedDiscount() {
+
+    const applied = document.getElementById("discountApplied");
+    const row = document.getElementById("discountCodeRow");
+
+    if (!applied || !row) {
+        return;
+    }
+
+    if (appliedDiscount) {
+        applied.innerHTML = `
+            <span><strong>${escapeHtml(appliedDiscount.code)}</strong> · ${escapeHtml(appliedDiscount.offer)} (you save ${money(appliedDiscount.discountAmount)})</span>
+            <button type="button" class="discount-remove-button" id="removeDiscountButton">Remove</button>
+        `;
+        applied.classList.remove("hidden");
+        row.classList.add("hidden");
+        document.getElementById("removeDiscountButton").addEventListener("click", removeDiscountCode);
+    } else {
+        applied.innerHTML = "";
+        applied.classList.add("hidden");
+        row.classList.remove("hidden");
+    }
+
+    updateCheckoutTotalDisplay();
+
+}
+
+// Asks the server what a code takes off this cart. Returns the discount,
+// or throws with a message for the customer.
+async function checkDiscountCode(code) {
+
+    const response = await fetch("/api/discounts/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ code, cart, email: checkoutEmailValue() })
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+        throw new Error(data.error || "Could not check that code.");
+    }
+
+    return data;
+
+}
+
+async function applyDiscountCode(rawCode, { quiet } = {}) {
+
+    const code = String(rawCode || "").trim().toUpperCase().replace(/\s+/g, "");
+    const button = document.getElementById("applyDiscountButton");
+
+    if (!code) {
+        if (!quiet) setDiscountMessage("Please type a code.", true);
+        return false;
+    }
+
+    const myCheck = ++discountCheckCounter;
+
+    if (button) button.disabled = true;
+    if (!quiet) setDiscountMessage("Checking…", false);
+
+    try {
+
+        const discount = await checkDiscountCode(code);
+
+        // A newer check started while this one was running: ignore this one.
+        if (myCheck !== discountCheckCounter) {
+            return false;
+        }
+
+        appliedDiscount = discount;
+        setDiscountMessage(quiet ? "Your welcome discount was added." : "Code applied!", false);
+        renderAppliedDiscount();
+        return true;
+
+    } catch (err) {
+
+        if (myCheck === discountCheckCounter && !quiet) {
+            setDiscountMessage(err.message, true);
+        }
+
+        return false;
+
+    } finally {
+        if (button) button.disabled = false;
+    }
+
+}
+
+function removeDiscountCode() {
+
+    discountCheckCounter++;
+    appliedDiscount = null;
+
+    const input = document.getElementById("discountCodeInput");
+    if (input) input.value = "";
+
+    setDiscountMessage("", false);
+    renderAppliedDiscount();
+
+}
+
+// The cart changed (or checkout re-opened): re-check the code so the
+// discount matches the new cart. Drops it with a message if it no longer
+// works (for example, the cart is now under the code's minimum).
+async function refreshAppliedDiscount() {
+
+    if (!appliedDiscount) {
+        return;
+    }
+
+    const code = appliedDiscount.code;
+    const myCheck = ++discountCheckCounter;
+
+    try {
+
+        const discount = await checkDiscountCode(code);
+
+        if (myCheck === discountCheckCounter) {
+            appliedDiscount = discount;
+            renderAppliedDiscount();
+        }
+
+    } catch (err) {
+
+        if (myCheck === discountCheckCounter) {
+            appliedDiscount = null;
+            renderAppliedDiscount();
+            setDiscountMessage(`${code} was removed: ${err.message}`, true);
+        }
+
+    }
+
+}
+
+// Called when the server turns down a code while paying (for example, it
+// was just used up). Removes it so the customer can pay without it.
+function dropDiscountAfterServerError(message) {
+    appliedDiscount = null;
+    renderAppliedDiscount();
+    setDiscountMessage(message, true);
+}
+
+async function loadWelcomeOffer() {
+
+    try {
+        const response = await fetch("/api/discounts/welcome", { headers: authHeaders() });
+        welcomeOffer = response.ok ? await response.json() : null;
+    } catch (err) {
+        welcomeOffer = null;
+    }
+
+    return welcomeOffer;
+
+}
+
+// Account window: "New here? Create an account and get 10% off..."
+async function showWelcomeOfferInAccountModal() {
+
+    const note = document.getElementById("welcomeOfferAccountNote");
+
+    if (!note) {
+        return;
+    }
+
+    const offer = await loadWelcomeOffer();
+
+    if (offer && offer.active) {
+        note.textContent = `New here? Create an account and get ${offer.offer} your first order!`;
+        note.classList.remove("hidden");
+    } else {
+        note.classList.add("hidden");
+    }
+
+}
+
+// Checkout: logged-in first-timers get the welcome code filled in for
+// them. Guests see a note that they can get it by creating an account.
+async function setupCheckoutDiscount() {
+
+    const note = document.getElementById("welcomeOfferNote");
+
+    if (note) {
+        note.classList.add("hidden");
+        note.innerHTML = "";
+    }
+
+    if (appliedDiscount) {
+        await refreshAppliedDiscount();
+    }
+
+    const offer = await loadWelcomeOffer();
+
+    if (!offer || !offer.active || !note) {
+        return;
+    }
+
+    if (!currentSession) {
+
+        note.innerHTML = `
+            Create a free account and get <strong>${escapeHtml(offer.offer)} your first order</strong>.
+            <button type="button" class="discount-link-button" id="welcomeOfferLoginButton">Log in or create an account</button>
+        `;
+        note.classList.remove("hidden");
+
+        document.getElementById("welcomeOfferLoginButton").addEventListener("click", () => {
+            closeCheckout();
+            openAccountModal();
+        });
+
+        return;
+
+    }
+
+    if (offer.eligible && offer.code && !appliedDiscount) {
+        await applyDiscountCode(offer.code, { quiet: true });
+    }
+
 }
 
 
@@ -610,6 +876,10 @@ function updateCheckoutTotalDisplay() {
 
 let paypalScriptLoaded = false;
 let paypalButtonsRendered = false;
+
+// The server's message when starting or finishing a PayPal payment fails
+// (PayPal's own error handler only gets a generic error).
+let checkoutStartError = null;
 
 function cartTotalAmount() {
     return cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -632,6 +902,8 @@ function refreshCheckoutIfOpen() {
     } else {
         checkoutTotal.textContent = money(cartTotalAmount());
     }
+
+    refreshAppliedDiscount();
 
 }
 
@@ -726,17 +998,26 @@ function renderPayPalButtons() {
 
             const shippingMethodId = isFreeShippingEligible() ? null : selectedShippingMethodId;
             const saveWallet = currentSession ? saveWalletCheckbox.checked : false;
+            const discountCode = appliedDiscount ? appliedDiscount.code : null;
+
+            checkoutStartError = null;
 
             const response = await fetch("/api/orders", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", ...authHeaders() },
-                body: JSON.stringify({ cart, customer, shippingMethodId, saveWallet })
+                body: JSON.stringify({ cart, customer, shippingMethodId, saveWallet, discountCode, customerEmail: customer.email })
             });
 
             const order = await response.json();
 
             if (!response.ok) {
-                throw new Error(order.error || "Could not start checkout.");
+                // Shown by onError below (PayPal hides the real message).
+                checkoutStartError = order.error || "Could not start checkout.";
+                if (order.discountError) {
+                    dropDiscountAfterServerError(`${checkoutStartError} The code was removed. You can pay without it.`);
+                    checkoutStartError = `${checkoutStartError} The code was removed. Please try again.`;
+                }
+                throw new Error(checkoutStartError);
             }
 
             return order.id;
@@ -759,16 +1040,23 @@ function renderPayPalButtons() {
 
             const shippingMethodId = isFreeShippingEligible() ? null : selectedShippingMethodId;
 
+            const discountCode = appliedDiscount ? appliedDiscount.code : null;
+
             const response = await fetch(`/api/orders/${data.orderID}/capture`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", ...authHeaders() },
-                body: JSON.stringify({ cart, customer, shippingMethodId })
+                body: JSON.stringify({ cart, customer, shippingMethodId, discountCode })
             });
 
             const details = await response.json();
 
             if (!response.ok) {
-                throw new Error(details.error || "Payment could not be completed.");
+                checkoutStartError = details.error || "Payment could not be completed.";
+                if (details.discountError) {
+                    dropDiscountAfterServerError(`${checkoutStartError} You haven't been charged. The code was removed.`);
+                    checkoutStartError = `${checkoutStartError} You haven't been charged. The code was removed. Please try again.`;
+                }
+                throw new Error(checkoutStartError);
             }
 
             showOrderConfirmation(details);
@@ -776,6 +1064,7 @@ function renderPayPalButtons() {
             cart = [];
             saveCart();
             renderCart();
+            removeDiscountCode();
 
             if (currentSession) {
                 loadMyOrders();
@@ -790,7 +1079,8 @@ function renderPayPalButtons() {
 
         onError: (err) => {
             console.error(err);
-            showCheckoutError("Something went wrong processing your payment. Please try again.");
+            showCheckoutError(checkoutStartError || "Something went wrong processing your payment. Please try again.");
+            checkoutStartError = null;
         }
 
     }).render("#paypal-button-container");
@@ -875,6 +1165,9 @@ async function openCheckout() {
 
         await loadShippingData();
         renderShippingOptions();
+
+        // Discount code box + welcome offer. Never blocks checkout.
+        await setupCheckoutDiscount().catch(err => console.error("Discount setup failed:", err));
 
         if (currentSession) {
             saveWalletOption.classList.remove("hidden");
@@ -962,10 +1255,12 @@ async function payWithSavedMethod(savedMethodId, button) {
 
         const shippingMethodId = isFreeShippingEligible() ? null : selectedShippingMethodId;
 
+        const discountCode = appliedDiscount ? appliedDiscount.code : null;
+
         const response = await fetch("/api/orders/pay-with-saved", {
             method: "POST",
             headers: { "Content-Type": "application/json", ...authHeaders() },
-            body: JSON.stringify({ cart, customer, shippingMethodId, savedMethodId })
+            body: JSON.stringify({ cart, customer, shippingMethodId, savedMethodId, discountCode })
         });
 
         const details = await response.json();
@@ -974,6 +1269,12 @@ async function payWithSavedMethod(savedMethodId, button) {
 
             if (details.requiresInteractiveCheckout) {
                 showCheckoutError(details.error);
+                return;
+            }
+
+            if (details.discountError) {
+                dropDiscountAfterServerError(`${details.error} The code was removed.`);
+                showCheckoutError(`${details.error} You haven't been charged. The code was removed. Please try again.`);
                 return;
             }
 
@@ -986,6 +1287,7 @@ async function payWithSavedMethod(savedMethodId, button) {
         cart = [];
         saveCart();
         renderCart();
+        removeDiscountCode();
         loadMyOrders();
 
     } catch (err) {
@@ -1752,6 +2054,7 @@ function openAccountModal() {
     clearAccountError();
     resetPasswordVisibility();
     accountModal.classList.add("open");
+    showWelcomeOfferInAccountModal().catch(() => {});
 }
 
 
@@ -2406,7 +2709,16 @@ function switchAdminTab(tab) {
     const showingCategories = tab === "categories";
     const showingReviews = tab === "reviews";
     const showingSubscriptions = tab === "subscriptions";
-    const showingListings = !showingOrders && !showingShipping && !showingCategories && !showingReviews && !showingSubscriptions;
+    const showingDiscounts = tab === "discounts";
+    const showingListings = !showingOrders && !showingShipping && !showingCategories && !showingReviews && !showingSubscriptions && !showingDiscounts;
+
+    const discountsTab = document.getElementById("adminTabDiscounts");
+    const discountsSection = document.getElementById("adminDiscountsSection");
+
+    if (discountsTab && discountsSection) {
+        discountsTab.classList.toggle("active", showingDiscounts);
+        discountsSection.classList.toggle("hidden", !showingDiscounts);
+    }
 
     const subscriptionsTab = document.getElementById("adminTabSubscriptions");
     const subscriptionsSection = document.getElementById("adminSubscriptionsSection");
@@ -2474,6 +2786,13 @@ function switchAdminTab(tab) {
         loadAdminSubscriptions().catch(err => {
             console.error(err);
             showAdminError("Could not load subscriptions.");
+        });
+    }
+
+    if (showingDiscounts) {
+        loadAdminDiscounts().catch(err => {
+            console.error(err);
+            showAdminError("Could not load discount codes.");
         });
     }
 
@@ -2566,6 +2885,9 @@ function renderAdminOrdersList(orders) {
                     <div class="admin-order-meta">
                         ${escapeHtml(order.customer_email || "")} · ${date} · ${money(Number(order.subtotal))}
                     </div>
+                    ${Number(order.discount_amount || 0) > 0
+                        ? `<div class="admin-order-meta">Discount code: ${escapeHtml(order.discount_code || "")} (saved them ${money(Number(order.discount_amount))})</div>`
+                        : ""}
                     ${phoneHtml}
                     ${addressHtml}
                     ${notesHtml}
@@ -3063,6 +3385,19 @@ function wireSharedEventListeners() {
     
     checkoutButton.addEventListener("click", openCheckout);
     closeCheckoutButton.addEventListener("click", closeCheckout);
+
+    const applyDiscountButton = document.getElementById("applyDiscountButton");
+    const discountCodeInput = document.getElementById("discountCodeInput");
+
+    if (applyDiscountButton && discountCodeInput) {
+        applyDiscountButton.addEventListener("click", () => applyDiscountCode(discountCodeInput.value));
+        discountCodeInput.addEventListener("keydown", event => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                applyDiscountCode(discountCodeInput.value);
+            }
+        });
+    }
     
     checkoutModal.addEventListener("click", event => {
         if (event.target === checkoutModal) {
@@ -3119,6 +3454,16 @@ function wireSharedEventListeners() {
     const adminTabSubscriptions = document.getElementById("adminTabSubscriptions");
     if (adminTabSubscriptions) {
         adminTabSubscriptions.addEventListener("click", () => switchAdminTab("subscriptions"));
+    }
+
+    const adminTabDiscounts = document.getElementById("adminTabDiscounts");
+    if (adminTabDiscounts) {
+        adminTabDiscounts.addEventListener("click", () => switchAdminTab("discounts"));
+    }
+
+    const adminAddDiscountButton = document.getElementById("adminAddDiscountButton");
+    if (adminAddDiscountButton) {
+        adminAddDiscountButton.addEventListener("click", addAdminDiscount);
     }
 
     const adminAddSubscriptionButton = document.getElementById("adminAddSubscriptionButton");
@@ -4697,6 +5042,278 @@ async function addAdminSubscription() {
         nameInput.value = "";
         await loadAdminSubscriptions();
         alert(`"${name}" was added! Fill in its details and price, then tap Save.`);
+    } catch (err) {
+        showAdminError(err.message);
+    } finally {
+        button.disabled = false;
+    }
+
+}
+
+
+/* =========================================
+   ADMIN — DISCOUNTS TAB (owner only)
+   Discount codes: data/discounts.js has the rules. New codes start OFF.
+========================================= */
+
+async function loadAdminDiscounts() {
+
+    const codes = await sendSubscriptionRequest("/api/admin/discounts", "GET");
+    renderAdminDiscounts(codes);
+
+}
+
+function formatDiscountDate(value) {
+
+    if (!value) {
+        return "";
+    }
+
+    const [y, m, d] = String(value).split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+}
+
+function todayInOregonText() {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
+function discountStatusText(row) {
+
+    const today = todayInOregonText();
+    const offer = row.discount_type === "percent"
+        ? `${Number(row.discount_value)}% off`
+        : `${money(Number(row.discount_value))} off`;
+
+    if (!row.is_active) {
+        return `OFF: nobody can use this code. (${offer})`;
+    }
+
+    if (row.ends_on && today > row.ends_on) {
+        return `ENDED on ${formatDiscountDate(row.ends_on)}. Nobody can use it now. (${offer})`;
+    }
+
+    if (row.starts_on && today < row.starts_on) {
+        return `ON, but it doesn't start until ${formatDiscountDate(row.starts_on)}. (${offer})`;
+    }
+
+    if (row.max_uses && row.usage && row.usage.uses >= row.max_uses) {
+        return `USED UP: it reached its limit of ${row.max_uses} uses. (${offer})`;
+    }
+
+    return `ON: customers can use this code now. (${offer})`;
+
+}
+
+function discountRulesText(row) {
+
+    const rules = [];
+
+    if (row.is_welcome) rules.push("Welcome code: advertised on the site and added automatically for new accounts");
+    else if (row.first_order_only) rules.push("First order only (needs an account)");
+    if (row.once_per_customer) rules.push("Once per customer");
+    if (row.min_order) rules.push(`Needs ${money(Number(row.min_order))} or more in items`);
+    if (row.starts_on) rules.push(`Starts ${formatDiscountDate(row.starts_on)}`);
+    if (row.ends_on) rules.push(`Ends ${formatDiscountDate(row.ends_on)} (works all that day)`);
+    if (row.max_uses) rules.push(`Limit ${row.max_uses} total uses`);
+
+    return rules.join(" · ");
+
+}
+
+function renderAdminDiscounts(codes) {
+
+    const list = document.getElementById("adminDiscountsList");
+
+    if (!list) {
+        return;
+    }
+
+    list.innerHTML = "";
+
+    if (!Array.isArray(codes) || codes.length === 0) {
+        list.innerHTML = `<p class="checkout-note">No discount codes yet. Add one below.</p>`;
+        return;
+    }
+
+    codes.forEach(row => {
+
+        const usage = row.usage || { uses: 0, sales: 0, discountGiven: 0 };
+        const box = document.createElement("div");
+        box.className = "admin-discount-row";
+        box.style.cssText = "border:1px solid #e0d9cc; background:#fff; padding:14px; margin-bottom:12px;";
+
+        const moneyValue = value => (value === null || value === undefined ? "" : Number(value).toFixed(2));
+        const rules = discountRulesText(row);
+
+        box.innerHTML = `
+            <h4 class="admin-discount-code">${escapeHtml(row.code)}</h4>
+            <p class="checkout-note"><strong>${escapeHtml(discountStatusText(row))}</strong></p>
+            ${rules ? `<p class="input-help">${escapeHtml(rules)}</p>` : ""}
+            <p class="input-help admin-discount-usage">
+                Used <strong>${usage.uses}</strong> time${usage.uses === 1 ? "" : "s"} ·
+                <strong>${money(usage.sales)}</strong> in sales ·
+                <strong>${money(usage.discountGiven)}</strong> in discounts given
+            </p>
+            <div class="form-group">
+                <label>Note (only you see this, e.g. who the code is for)</label>
+                <input type="text" maxlength="200" data-dc-note value="${escapeHtml(row.note || "")}">
+            </div>
+            <div class="form-group">
+                <label>Type</label>
+                <select data-dc-type>
+                    <option value="percent" ${row.discount_type === "percent" ? "selected" : ""}>Percent off (%)</option>
+                    <option value="amount" ${row.discount_type === "amount" ? "selected" : ""}>Dollars off ($)</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>How much off</label>
+                <input type="number" min="0" step="0.01" data-dc-value value="${escapeHtml(String(Number(row.discount_value)))}">
+                <p class="input-help">Percent: a whole number from 1 to 90. Dollars: any amount, e.g. 5.00.</p>
+            </div>
+            <div class="form-group">
+                <label>Minimum order (optional)</label>
+                <input type="number" min="0" step="0.01" data-dc-min placeholder="No minimum" value="${moneyValue(row.min_order)}">
+                <p class="input-help">Items total before shipping. Leave blank for no minimum.</p>
+            </div>
+            <div class="form-group">
+                <label>Start date (optional)</label>
+                <input type="date" data-dc-start value="${escapeHtml(row.starts_on || "")}">
+            </div>
+            <div class="form-group">
+                <label>End date (optional)</label>
+                <input type="date" data-dc-end value="${escapeHtml(row.ends_on || "")}">
+                <p class="input-help">The code works through the end of this day (Oregon time). Leave blank for no end date.</p>
+            </div>
+            <div class="form-group">
+                <label>Total uses limit (optional)</label>
+                <input type="number" min="1" step="1" data-dc-max placeholder="No limit" value="${row.max_uses ? escapeHtml(String(row.max_uses)) : ""}">
+            </div>
+            <div class="form-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" data-dc-once ${row.once_per_customer ? "checked" : ""}>
+                    <span>Once per customer</span>
+                </label>
+                <label class="checkbox-label">
+                    <input type="checkbox" data-dc-first ${row.first_order_only || row.is_welcome ? "checked" : ""} ${row.is_welcome ? "disabled" : ""}>
+                    <span>First order only (customer must have an account and no past orders)</span>
+                </label>
+                <label class="checkbox-label">
+                    <input type="checkbox" data-dc-welcome ${row.is_welcome ? "checked" : ""}>
+                    <span>Make this the WELCOME code: show "Create an account and get ${escapeHtml(row.discount_type === "percent" ? `${Number(row.discount_value)}%` : money(Number(row.discount_value)))} off your first order" on the site, and add it automatically at checkout for new accounts. (Only one welcome code at a time.)</span>
+                </label>
+                <label class="checkbox-label">
+                    <input type="checkbox" data-dc-active ${row.is_active ? "checked" : ""}>
+                    <span><strong>On</strong> (customers can use this code)</span>
+                </label>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button type="button" class="admin-order-save" data-dc-save>Save</button>
+                <button type="button" class="remove-item" data-dc-delete>Delete</button>
+            </div>
+        `;
+
+        const welcomeBox = box.querySelector("[data-dc-welcome]");
+        const firstBox = box.querySelector("[data-dc-first]");
+
+        welcomeBox.addEventListener("change", () => {
+            if (welcomeBox.checked) {
+                firstBox.checked = true;
+                firstBox.disabled = true;
+            } else {
+                firstBox.disabled = false;
+            }
+        });
+
+        const saveButton = box.querySelector("[data-dc-save]");
+
+        saveButton.addEventListener("click", async () => {
+
+            clearAdminError();
+
+            const payload = {
+                note: box.querySelector("[data-dc-note]").value,
+                discount_type: box.querySelector("[data-dc-type]").value,
+                discount_value: box.querySelector("[data-dc-value]").value,
+                min_order: box.querySelector("[data-dc-min]").value,
+                starts_on: box.querySelector("[data-dc-start]").value,
+                ends_on: box.querySelector("[data-dc-end]").value,
+                max_uses: box.querySelector("[data-dc-max]").value,
+                once_per_customer: box.querySelector("[data-dc-once]").checked,
+                first_order_only: firstBox.checked,
+                is_welcome: welcomeBox.checked,
+                is_active: box.querySelector("[data-dc-active]").checked
+            };
+
+            if (payload.is_active && !row.is_active && !confirm(`Turn ${row.code} on? Anyone who has the code will be able to use it.`)) {
+                return;
+            }
+
+            saveButton.disabled = true;
+
+            try {
+                await sendSubscriptionRequest(`/api/admin/discounts/${encodeURIComponent(row.id)}`, "PUT", payload);
+                await loadAdminDiscounts();
+                alert(`${row.code} was saved. It's ${payload.is_active ? "ON" : "OFF"}.`);
+            } catch (err) {
+                showAdminError(err.message);
+                saveButton.disabled = false;
+            }
+
+        });
+
+        box.querySelector("[data-dc-delete]").addEventListener("click", async () => {
+
+            clearAdminError();
+
+            if (!confirm(`Delete the code ${row.code}? This can't be undone. Past orders keep their discount, but this code's usage numbers will no longer show here. (To stop a code but keep its numbers, uncheck On and Save instead.)`)) {
+                return;
+            }
+
+            try {
+                await sendSubscriptionRequest(`/api/admin/discounts/${encodeURIComponent(row.id)}`, "DELETE");
+                await loadAdminDiscounts();
+            } catch (err) {
+                showAdminError(err.message);
+            }
+
+        });
+
+        list.appendChild(box);
+
+    });
+
+}
+
+async function addAdminDiscount() {
+
+    clearAdminError();
+
+    const codeInput = document.getElementById("adminNewDiscountCode");
+    const typeInput = document.getElementById("adminNewDiscountType");
+    const valueInput = document.getElementById("adminNewDiscountValue");
+    const button = document.getElementById("adminAddDiscountButton");
+
+    const code = codeInput.value.trim().toUpperCase().replace(/\s+/g, "");
+
+    if (!code) {
+        showAdminError("Please type the code customers will use, like WELCOME10.");
+        return;
+    }
+
+    button.disabled = true;
+
+    try {
+        await sendSubscriptionRequest("/api/admin/discounts", "POST", {
+            code,
+            discount_type: typeInput.value,
+            discount_value: valueInput.value,
+            is_active: false
+        });
+        codeInput.value = "";
+        valueInput.value = "";
+        await loadAdminDiscounts();
+        alert(`${code} was added and is OFF for now. Fill in any settings (dates, limits, welcome code), check On, and tap Save.`);
     } catch (err) {
         showAdminError(err.message);
     } finally {

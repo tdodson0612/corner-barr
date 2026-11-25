@@ -78,9 +78,18 @@ function totalsHtml(order) {
 
     const shipping = Number(order.shipping_cost || 0);
     const total = Number(order.subtotal || 0) + shipping;
+    const discount = Number(order.discount_amount || 0);
 
-    return `
-        <tr><td style="padding-top:10px;border-top:1px solid #ddd;">Subtotal</td><td style="padding-top:10px;border-top:1px solid #ddd;text-align:right;">${money(order.subtotal)}</td></tr>
+    // With a discount code: the items' regular total, then the discount.
+    // (order.subtotal is what was paid for the items, after the discount.)
+    const itemsRows = discount > 0
+        ? `
+        <tr><td style="padding-top:10px;border-top:1px solid #ddd;">Items</td><td style="padding-top:10px;border-top:1px solid #ddd;text-align:right;">${money(Number(order.subtotal || 0) + discount)}</td></tr>
+        <tr><td>Discount${order.discount_code ? ` (${escapeHtml(order.discount_code)})` : ""}</td><td style="text-align:right;">-${money(discount)}</td></tr>`
+        : `
+        <tr><td style="padding-top:10px;border-top:1px solid #ddd;">Subtotal</td><td style="padding-top:10px;border-top:1px solid #ddd;text-align:right;">${money(order.subtotal)}</td></tr>`;
+
+    return `${itemsRows}
         <tr><td>Shipping${order.shipping_method_name ? ` (${escapeHtml(order.shipping_method_name)})` : ""}</td><td style="text-align:right;">${money(shipping)}</td></tr>
         <tr><td><strong>Total</strong></td><td style="text-align:right;"><strong>${money(total)}</strong></td></tr>
     `;

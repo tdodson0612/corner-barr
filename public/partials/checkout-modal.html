@@ -199,6 +199,40 @@
                 </div>
 
 
+                <!-- Discount code. The server checks every code and works
+                     out the discount (js/shared.js > DISCOUNT CODES). -->
+                <div class="discount-section">
+
+                    <label class="shipping-section-label" for="discountCodeInput">Discount code</label>
+
+                    <div class="discount-code-row" id="discountCodeRow">
+                        <input
+                            id="discountCodeInput"
+                            type="text"
+                            maxlength="30"
+                            autocomplete="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
+                            placeholder="Have a code? Type it here"
+                        >
+                        <button type="button" class="secondary-button" id="applyDiscountButton">Apply</button>
+                    </div>
+
+                    <div class="discount-applied hidden" id="discountApplied"></div>
+
+                    <p class="discount-message" id="discountMessage" aria-live="polite"></p>
+
+                    <p class="checkout-note welcome-offer-note hidden" id="welcomeOfferNote"></p>
+
+                </div>
+
+
+                <div class="checkout-summary-discount hidden" id="checkoutDiscountRow">
+                    <span data-discount-label>Discount</span>
+                    <span data-discount-amount></span>
+                </div>
+
+
                 <div class="checkout-summary">
 
                     <span>
