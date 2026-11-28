@@ -145,7 +145,7 @@ async function loadOrder(supabaseAdmin, orderId) {
 
     const { data, error } = await supabaseAdmin
         .from("orders")
-        .select("id, customer_name, customer_email, customer_phone, customer_address1, customer_address2, customer_city, customer_state, customer_zip, shipping_status")
+        .select("id, customer_name, customer_email, customer_phone, customer_address1, customer_address2, customer_city, customer_state, customer_zip, shipping_status, fulfillment")
         .eq("id", orderId)
         .maybeSingle();
 
@@ -160,6 +160,10 @@ async function loadOrder(supabaseAdmin, orderId) {
 
     if (data.shipping_status === "canceled") {
         throw new LabelError("This order is canceled, so it can't get a label.", 400);
+    }
+
+    if (data.fulfillment === "pickup") {
+        throw new LabelError("This is a local pickup order, so it doesn't need a shipping label.", 400);
     }
 
     if (!data.customer_address1 || !data.customer_city || !data.customer_state || !data.customer_zip) {

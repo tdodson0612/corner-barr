@@ -533,7 +533,52 @@ function isFreeShippingEligible() {
 }
 
 
+/* =========================================
+   LOCAL PICKUP (checkout)
+   "Ship it to me" or "Pick up at the shop". Pickup is free, hides the
+   address fields, and tells the server fulfillment = "pickup".
+========================================= */
+
+let deliveryChoice = "ship";
+
+const ADDRESS_FIELD_IDS = ["customerAddress1", "customerCity", "customerState", "customerZip"];
+
+function isPickupChosen() {
+    return deliveryChoice === "pickup";
+}
+
+function setDeliveryChoice(choice) {
+
+    deliveryChoice = choice === "pickup" ? "pickup" : "ship";
+
+    const pickup = isPickupChosen();
+    const addressFields = document.getElementById("shippingAddressFields");
+    const shippingSection = document.getElementById("shippingSection");
+    const pickupNote = document.getElementById("pickupNote");
+
+    if (addressFields) addressFields.classList.toggle("hidden", pickup);
+    if (shippingSection) shippingSection.classList.toggle("hidden", pickup);
+    if (pickupNote) pickupNote.classList.toggle("hidden", !pickup);
+
+    // Address is only required when shipping.
+    ADDRESS_FIELD_IDS.forEach(id => {
+        const input = document.getElementById(id);
+        if (input) input.required = !pickup;
+    });
+
+    document.querySelectorAll('input[name="deliveryChoice"]').forEach(input => {
+        input.checked = input.value === deliveryChoice;
+    });
+
+    updateCheckoutTotalDisplay();
+
+}
+
 function getShippingCost() {
+
+    if (isPickupChosen()) {
+        return 0;
+    }
 
     if (isFreeShippingEligible()) {
         return 0;
@@ -1005,7 +1050,7 @@ function renderPayPalButtons() {
             const response = await fetch("/api/orders", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", ...authHeaders() },
-                body: JSON.stringify({ cart, customer, shippingMethodId, saveWallet, discountCode, customerEmail: customer.email })
+                body: JSON.stringify({ cart, customer, shippingMethodId, saveWallet, discountCode, customerEmail: customer.email, fulfillment: deliveryChoice })
             });
 
             const order = await response.json();
@@ -1045,7 +1090,7 @@ function renderPayPalButtons() {
             const response = await fetch(`/api/orders/${data.orderID}/capture`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", ...authHeaders() },
-                body: JSON.stringify({ cart, customer, shippingMethodId, discountCode })
+                body: JSON.stringify({ cart, customer, shippingMethodId, discountCode, fulfillment: deliveryChoice })
             });
 
             const details = await response.json();
@@ -1126,6 +1171,9 @@ function showOrderConfirmation(details) {
             Your order has been received. A confirmation was processed
             through PayPal${details && details.id ? ` (reference ${escapeHtml(details.id)})` : ""}.
         </p>
+        ${isPickupChosen()
+            ? `<p class="checkout-note"><strong>Local pickup:</strong> we'll email you when your order is ready to pick up at 211 N Front St, Central Point (Tuesday to Sunday, 11am to 8pm).</p>`
+            : ""}
     `;
 
     orderConfirmation.style.display = "block";
@@ -1260,7 +1308,7 @@ async function payWithSavedMethod(savedMethodId, button) {
         const response = await fetch("/api/orders/pay-with-saved", {
             method: "POST",
             headers: { "Content-Type": "application/json", ...authHeaders() },
-            body: JSON.stringify({ cart, customer, shippingMethodId, savedMethodId, discountCode })
+            body: JSON.stringify({ cart, customer, shippingMethodId, savedMethodId, discountCode, fulfillment: deliveryChoice })
         });
 
         const details = await response.json();
@@ -1436,6 +1484,14 @@ const SHIPPING_STATUS_LABELS = {
     canceled: "Canceled"
 };
 
+// Local pickup orders use the same statuses with pickup wording.
+const PICKUP_STATUS_LABELS = {
+    processing: "Getting it ready",
+    shipped: "Ready for pickup",
+    delivered: "Picked up",
+    canceled: "Canceled"
+};
+
 
 // Builds a link to the carrier's own tracking page so "Track your order"
 // opens the real, live status straight from USPS/UPS/FedEx — no API
@@ -1518,7 +1574,10 @@ function renderMyOrders(orders) {
             .join("<br>");
 
         const statusClass = `order-status-${order.shipping_status}`;
-        const statusLabel = SHIPPING_STATUS_LABELS[order.shipping_status] || order.shipping_status;
+        const isPickupOrder = order.fulfillment === "pickup";
+        const statusLabel = (isPickupOrder && PICKUP_STATUS_LABELS[order.shipping_status])
+            || SHIPPING_STATUS_LABELS[order.shipping_status]
+            || order.shipping_status;
 
         let shippingInfo = "";
 
@@ -1568,7 +1627,11 @@ function renderMyOrders(orders) {
             const shipBy = new Date(order.expected_ship_date + "T00:00:00").toLocaleDateString("en-US", {
                 month: "short", day: "numeric"
             });
-            shipDateInfo = `<div class="order-card-shipping">Expected to ship: ${shipBy}</div>`;
+            shipDateInfo = `<div class="order-card-shipping">${isPickupOrder ? "Expected to be ready" : "Expected to ship"}: ${shipBy}</div>`;
+        }
+
+        if (isPickupOrder && order.shipping_status !== "canceled") {
+            shipDateInfo += `<div class="order-card-shipping">Local pickup: 211 N Front St, Central Point · Tue–Sun, 11am–8pm</div>`;
         }
 
         const refundInfo = Number(order.refunded_amount) > 0
@@ -2866,9 +2929,14 @@ function renderAdminOrdersList(orders) {
             [order.customer_city, order.customer_state, order.customer_zip].filter(Boolean).join(", ")
         ].filter(Boolean);
 
-        const addressHtml = addressLines.length > 0
-            ? `<div class="admin-order-address">${addressLines.map(escapeHtml).join("<br>")}</div>`
-            : `<div class="admin-order-address checkout-note">No shipping address on file.</div>`;
+        const isPickupOrder = order.fulfillment === "pickup";
+        const statusNames = isPickupOrder ? PICKUP_STATUS_LABELS : SHIPPING_STATUS_LABELS;
+
+        const addressHtml = isPickupOrder
+            ? `<div class="admin-order-pickup">LOCAL PICKUP: the customer picks this up at the shop. Set the status to "Ready for pickup" when it's ready, and they'll get an email.</div>`
+            : addressLines.length > 0
+                ? `<div class="admin-order-address">${addressLines.map(escapeHtml).join("<br>")}</div>`
+                : `<div class="admin-order-address checkout-note">No shipping address on file.</div>`;
 
         const phoneHtml = order.customer_phone
             ? `<div class="admin-order-meta">Phone: ${escapeHtml(order.customer_phone)}</div>`
@@ -2901,29 +2969,29 @@ function renderAdminOrdersList(orders) {
                 <div class="field-group">
                     <label>Status</label>
                     <select data-field="shipping_status">
-                        <option value="processing" ${order.shipping_status === "processing" ? "selected" : ""}>Processing</option>
-                        <option value="shipped" ${order.shipping_status === "shipped" ? "selected" : ""}>Shipped</option>
-                        <option value="delivered" ${order.shipping_status === "delivered" ? "selected" : ""}>Delivered</option>
-                        <option value="canceled" ${order.shipping_status === "canceled" ? "selected" : ""}>Canceled</option>
+                        <option value="processing" ${order.shipping_status === "processing" ? "selected" : ""}>${statusNames.processing}</option>
+                        <option value="shipped" ${order.shipping_status === "shipped" ? "selected" : ""}>${statusNames.shipped}</option>
+                        <option value="delivered" ${order.shipping_status === "delivered" ? "selected" : ""}>${statusNames.delivered}</option>
+                        <option value="canceled" ${order.shipping_status === "canceled" ? "selected" : ""}>${statusNames.canceled}</option>
                     </select>
                 </div>
 
-                <div class="field-group">
+                <div class="field-group ${isPickupOrder ? "hidden" : ""}">
                     <label>Carrier</label>
                     <input type="text" data-field="carrier" value="${escapeHtml(order.carrier || "")}" placeholder="USPS, UPS, etc.">
                 </div>
 
-                <div class="field-group">
+                <div class="field-group ${isPickupOrder ? "hidden" : ""}">
                     <label>Tracking #</label>
                     <input type="text" data-field="tracking_number" value="${escapeHtml(order.tracking_number || "")}">
                 </div>
 
                 <div class="field-group">
-                    <label>Expected Ship Date</label>
+                    <label>${isPickupOrder ? "Ready By" : "Expected Ship Date"}</label>
                     <input type="date" data-field="expected_ship_date" value="${order.expected_ship_date || ""}">
                 </div>
 
-                <div class="field-group">
+                <div class="field-group ${isPickupOrder ? "hidden" : ""}">
                     <label>Est. Delivery</label>
                     <input type="date" data-field="estimated_delivery_date" value="${order.estimated_delivery_date || ""}">
                 </div>
@@ -3385,6 +3453,12 @@ function wireSharedEventListeners() {
     
     checkoutButton.addEventListener("click", openCheckout);
     closeCheckoutButton.addEventListener("click", closeCheckout);
+
+    document.querySelectorAll('input[name="deliveryChoice"]').forEach(input => {
+        input.addEventListener("change", () => {
+            if (input.checked) setDeliveryChoice(input.value);
+        });
+    });
 
     const applyDiscountButton = document.getElementById("applyDiscountButton");
     const discountCodeInput = document.getElementById("discountCodeInput");
@@ -4063,6 +4137,11 @@ function wireAdminOrderLabelControls(row, order) {
 
     if (order.shipping_status === "canceled") {
         area.innerHTML = `<p class="checkout-note">This order is canceled, so no label is needed.</p>`;
+        return;
+    }
+
+    if (order.fulfillment === "pickup") {
+        area.innerHTML = `<p class="checkout-note">Local pickup order, so no shipping label is needed.</p>`;
         return;
     }
 

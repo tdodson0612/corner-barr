@@ -90,7 +90,9 @@ function totalsHtml(order) {
         <tr><td style="padding-top:10px;border-top:1px solid #ddd;">Subtotal</td><td style="padding-top:10px;border-top:1px solid #ddd;text-align:right;">${money(order.subtotal)}</td></tr>`;
 
     return `${itemsRows}
-        <tr><td>Shipping${order.shipping_method_name ? ` (${escapeHtml(order.shipping_method_name)})` : ""}</td><td style="text-align:right;">${money(shipping)}</td></tr>
+        ${order.fulfillment === "pickup"
+            ? `<tr><td>Local pickup</td><td style="text-align:right;">Free</td></tr>`
+            : `<tr><td>Shipping${order.shipping_method_name ? ` (${escapeHtml(order.shipping_method_name)})` : ""}</td><td style="text-align:right;">${money(shipping)}</td></tr>`}
         <tr><td><strong>Total</strong></td><td style="text-align:right;"><strong>${money(total)}</strong></td></tr>
     `;
 
@@ -107,6 +109,14 @@ function addressHtml(order) {
 
     return lines.map(escapeHtml).join("<br>");
 
+}
+
+const PICKUP_INFO_HTML = `
+    <p><strong>Corner Barr</strong><br>211 N Front St<br>Central Point, OR 97502<br>Open Tuesday to Sunday, 11am to 8pm</p>
+`;
+
+function isPickup(order) {
+    return order && order.fulfillment === "pickup";
 }
 
 function layout(title, bodyHtml) {
@@ -169,8 +179,12 @@ async function emailOwnerNewOrder(order) {
 
     const html = layout(`New order from ${order.customer_name || order.customer_email || "a customer"}`, `
         <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}${totalsHtml(order)}</table>
-        <h3 style="font-size:15px;margin-top:20px;">Ship to</h3>
-        <p>${addressHtml(order)}</p>
+        ${isPickup(order)
+            ? `<h3 style="font-size:15px;margin-top:20px;">LOCAL PICKUP</h3>
+               <p>The customer will pick this up at the shop (no shipping). When it's ready, set the order to "Ready for pickup" in Manage Shop → Orders and they'll get an email.</p>
+               <p>${escapeHtml(order.customer_name || "")}</p>`
+            : `<h3 style="font-size:15px;margin-top:20px;">Ship to</h3>
+               <p>${addressHtml(order)}</p>`}
         ${order.customer_phone ? `<p>Phone: ${escapeHtml(order.customer_phone)}</p>` : ""}
         ${order.customer_email ? `<p>Email: ${escapeHtml(order.customer_email)}</p>` : ""}
         ${order.customer_notes ? `<p>Notes: ${escapeHtml(order.customer_notes)}</p>` : ""}
@@ -179,7 +193,7 @@ async function emailOwnerNewOrder(order) {
 
     await sendEmail({
         to: OWNER_EMAIL,
-        subject: `New order: ${money(Number(order.subtotal || 0) + Number(order.shipping_cost || 0))} from ${order.customer_name || "a customer"}`,
+        subject: `New ${isPickup(order) ? "PICKUP " : ""}order: ${money(Number(order.subtotal || 0) + Number(order.shipping_cost || 0))} from ${order.customer_name || "a customer"}`,
         html
     });
 
@@ -187,7 +201,14 @@ async function emailOwnerNewOrder(order) {
 
 async function emailCustomerOrderReceived(order) {
 
-    const html = layout("Thanks for your order!", `
+    const html = isPickup(order)
+        ? layout("Thanks for your order!", `
+        <p>Hi ${escapeHtml(order.customer_name || "there")}, we've received your order and we're getting it ready. We'll email you again when it's ready for pickup. Please wait for that email before coming in.</p>
+        <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}${totalsHtml(order)}</table>
+        <h3 style="font-size:15px;margin-top:20px;">Pick up at</h3>
+        ${PICKUP_INFO_HTML}
+    `)
+        : layout("Thanks for your order!", `
         <p>Hi ${escapeHtml(order.customer_name || "there")}, we've received your order and we're getting it ready. We'll email you again when it ships.</p>
         <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}${totalsHtml(order)}</table>
         <h3 style="font-size:15px;margin-top:20px;">Shipping to</h3>
@@ -199,6 +220,20 @@ async function emailCustomerOrderReceived(order) {
 }
 
 async function emailCustomerShipped(order) {
+
+    // Pickup orders: "shipped" means "ready for pickup".
+    if (isPickup(order)) {
+
+        const pickupHtml = layout("Your order is ready for pickup!", `
+            <p>Hi ${escapeHtml(order.customer_name || "there")}, good news: your Corner Barr order is ready. Come pick it up anytime we're open.</p>
+            ${PICKUP_INFO_HTML}
+            <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}</table>
+        `);
+
+        await sendEmail({ to: order.customer_email, subject: "Your Corner Barr order is ready for pickup", html: pickupHtml });
+        return;
+
+    }
 
     const link = trackingUrl(order.carrier, order.tracking_number);
 

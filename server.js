@@ -237,6 +237,33 @@ function validateShippingAddress(customer) {
 
 }
 
+/* =========================================
+   LOCAL PICKUP
+   A customer can choose "Pick up at the shop" instead of shipping. A
+   pickup order has no shipping charge, needs no address, and is saved
+   with fulfillment = 'pickup'. Its statuses read differently for the
+   customer: processing = "Getting it ready", shipped = "Ready for
+   pickup", delivered = "Picked up".
+========================================= */
+
+function isPickupRequest(fulfillment) {
+    return fulfillment === "pickup";
+}
+
+// Shipping cost for an order: $0 for pickup, otherwise the normal
+// shipping rules (free-shipping thresholds or the chosen method).
+async function resolveFulfillment(fulfillment, categoryTotals, shippingMethodId) {
+
+    if (isPickupRequest(fulfillment)) {
+        return { shippingCost: 0, shippingMethodName: "Local Pickup", fulfillment: "pickup" };
+    }
+
+    const { shippingCost, shippingMethodName } = await resolveShippingCost(categoryTotals, shippingMethodId);
+
+    return { shippingCost, shippingMethodName, fulfillment: "ship" };
+
+}
+
 // Builds the address columns for an orders insert from a customer object,
 // trimming and capping lengths, and normalizing blanks to null.
 function buildAddressColumns(customer) {
@@ -1183,7 +1210,7 @@ app.delete("/api/admin/products/:id/images/:imageId", requireOwner, async (req, 
 
 app.post("/api/orders", async (req, res) => {
     try {
-        const { cart, shippingMethodId, saveWallet, discountCode, customerEmail } = req.body;
+        const { cart, shippingMethodId, saveWallet, discountCode, customerEmail, fulfillment } = req.body;
 
         // Fail fast with a clear message if something's already sold out —
         // this is a courtesy check only. The real, race-proof enforcement
@@ -1201,7 +1228,7 @@ app.post("/api/orders", async (req, res) => {
         }
 
         const { total, lines, categoryTotals } = await priceCart(cart);
-        const { shippingCost } = await resolveShippingCost(categoryTotals, shippingMethodId);
+        const { shippingCost } = await resolveFulfillment(fulfillment, categoryTotals, shippingMethodId);
 
         // Discount code (if any). Checked here, on the server, so the
         // amount PayPal charges can't be changed from the browser.
@@ -1307,12 +1334,14 @@ app.post("/api/orders", async (req, res) => {
 app.post("/api/orders/:orderID/capture", async (req, res) => {
     try {
         const { orderID } = req.params;
-        const { cart, customer, shippingMethodId, discountCode } = req.body;
+        const { cart, customer, shippingMethodId, discountCode, fulfillment } = req.body;
+        const isPickup = isPickupRequest(fulfillment);
 
         // Defense in depth: the checkout form already marks address fields
         // "required" in the browser, so this should only ever catch a
         // tampered or malformed request, not a normal customer.
-        const addressErrors = validateShippingAddress(customer);
+        // (Pickup orders don't need an address.)
+        const addressErrors = isPickup ? [] : validateShippingAddress(customer);
 
         if (addressErrors.length > 0) {
             return res.status(400).json({ error: addressErrors.join(" ") });
@@ -1321,7 +1350,7 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
         // Re-verify price AND shipping at capture time too — cheap, and
         // protects against a stale/tampered cart or shipping selection.
         const { total, lines, categoryTotals } = await priceCart(cart);
-        const { shippingCost, shippingMethodName } = await resolveShippingCost(categoryTotals, shippingMethodId);
+        const { shippingCost, shippingMethodName } = await resolveFulfillment(fulfillment, categoryTotals, shippingMethodId);
 
         // Same discount the customer saw when they started paying. Limits
         // (uses, dates) aren't re-checked here because PayPal has already
@@ -1339,6 +1368,40 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
         const totals = orderTotals(total, shippingCost, discount);
 
         const accessToken = await getPayPalAccessToken();
+
+        // Before taking the money: make sure the amount PayPal approved
+        // matches this order (same cart, same shipping or pickup choice,
+        // same discount). If they don't match, stop here so the customer
+        // isn't charged for something different from what they'll get.
+        // If PayPal's amount can't be read, this check is skipped (it never
+        // blocks a payment by mistake).
+        try {
+
+            const lookup = await fetch(`${PAYPAL_API_BASE}/v2/checkout/orders/${orderID}`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+
+            if (lookup.ok) {
+
+                const approved = await lookup.json();
+                const approvedValue = approved?.purchase_units?.[0]?.amount?.value;
+
+                if (approvedValue !== undefined && Number.isFinite(Number(approvedValue))
+                    && Math.round(Number(approvedValue) * 100) !== Math.round(totals.grandTotal * 100)) {
+
+                    console.error("Capture stopped: approved amount doesn't match the order.", orderID, approvedValue, totals.grandTotal);
+
+                    return res.status(409).json({
+                        error: "Your order changed while you were paying (for example, the cart, shipping or pickup choice). You haven't been charged. Please try again."
+                    });
+
+                }
+
+            }
+
+        } catch (lookupErr) {
+            console.error("Could not double-check the PayPal amount (continuing):", lookupErr);
+        }
 
         const response = await fetch(
             `${PAYPAL_API_BASE}/v2/checkout/orders/${orderID}/capture`,
@@ -1403,7 +1466,8 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
                 customer_email: customer?.email || null,
                 customer_phone: customer?.phone || null,
                 customer_notes: customer?.notes || null,
-                ...buildAddressColumns(customer),
+                ...buildAddressColumns(isPickup ? {} : customer),
+                fulfillment: isPickup ? "pickup" : "ship",
                 paypal_order_id: orderID,
                 paypal_capture_status: capture.status || null,
                 ...orderMoneyColumns(totals, discount, capture, orderID),
@@ -2197,9 +2261,10 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
 
     try {
 
-        const { cart, customer, shippingMethodId, savedMethodId, discountCode } = req.body;
+        const { cart, customer, shippingMethodId, savedMethodId, discountCode, fulfillment } = req.body;
+        const isPickup = isPickupRequest(fulfillment);
 
-        const addressErrors = validateShippingAddress(customer);
+        const addressErrors = isPickup ? [] : validateShippingAddress(customer);
 
         if (addressErrors.length > 0) {
             return res.status(400).json({ error: addressErrors.join(" ") });
@@ -2229,7 +2294,7 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
         }
 
         const { total, lines, categoryTotals } = await priceCart(cart);
-        const { shippingCost, shippingMethodName } = await resolveShippingCost(categoryTotals, shippingMethodId);
+        const { shippingCost, shippingMethodName } = await resolveFulfillment(fulfillment, categoryTotals, shippingMethodId);
 
         const discount = await discountHelpers.resolveDiscount({
             rawCode: discountCode,
@@ -2345,7 +2410,8 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
                 customer_email: customer?.email || null,
                 customer_phone: customer?.phone || null,
                 customer_notes: customer?.notes || null,
-                ...buildAddressColumns(customer),
+                ...buildAddressColumns(isPickup ? {} : customer),
+                fulfillment: isPickup ? "pickup" : "ship",
                 paypal_order_id: order.id,
                 paypal_capture_status: capture.status || null,
                 ...orderMoneyColumns(totals, discount, capture, order.id),

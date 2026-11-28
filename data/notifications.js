@@ -40,6 +40,22 @@ const ORDER_STATUS_MESSAGES = {
     }
 };
 
+// Local pickup orders: same statuses, pickup wording.
+const PICKUP_STATUS_MESSAGES = {
+    processing: {
+        title: "Your order is being prepared",
+        body: "We've got your order and we're getting it ready for pickup."
+    },
+    shipped: {
+        title: "Your order is ready for pickup!",
+        body: "Come get it at 211 N Front St, Central Point. Open Tuesday to Sunday, 11am to 8pm."
+    },
+    delivered: {
+        title: "Thanks for picking up your order!",
+        body: "We hope you love it!"
+    }
+};
+
 async function notifyOrderStatusChange(order) {
 
     if (!order.user_id) {
@@ -47,7 +63,8 @@ async function notifyOrderStatusChange(order) {
         return;
     }
 
-    const message = ORDER_STATUS_MESSAGES[order.shipping_status];
+    const message = (order.fulfillment === "pickup" && PICKUP_STATUS_MESSAGES[order.shipping_status])
+        || ORDER_STATUS_MESSAGES[order.shipping_status];
 
     if (!message) {
         return;
@@ -173,7 +190,7 @@ async function notifyOwnerOfNewOrder(order) {
         userId: owner.id,
         type: "new_order",
         title: `New order from ${customerLabel}`,
-        body: `${itemCount} item${itemCount === 1 ? "" : "s"} — $${Number(order.subtotal).toFixed(2)}`,
+        body: `${itemCount} item${itemCount === 1 ? "" : "s"} — $${Number(order.subtotal).toFixed(2)}${order.fulfillment === "pickup" ? " — LOCAL PICKUP" : ""}`,
         relatedOrderId: order.id
     });
 

@@ -5662,3 +5662,47 @@ main:focus {
 .admin-discount-usage {
     margin-bottom: 14px;
 }
+
+
+/* =========================================
+   UPDATE 27: LOCAL PICKUP
+========================================= */
+
+.delivery-choice {
+    margin: 0 0 24px;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+
+.delivery-choice legend {
+    display: block;
+    padding: 0;
+    margin-bottom: 10px;
+}
+
+.delivery-choice .shipping-option-row + .shipping-option-row {
+    margin-top: 8px;
+}
+
+.delivery-choice-detail {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.delivery-pickup-note {
+    margin-top: 10px;
+}
+
+.admin-order-pickup {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-left: 3px solid var(--forest);
+    background: rgba(38, 56, 45, 0.07);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.45;
+}

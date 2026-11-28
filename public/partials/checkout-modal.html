@@ -82,6 +82,39 @@
                     </div>
 
 
+                    <!-- Ship or pick up. Pickup hides the address fields and
+                         the shipping charge (js/shared.js > LOCAL PICKUP). -->
+                    <fieldset class="delivery-choice">
+
+                        <legend class="shipping-section-label">How would you like to get your order?</legend>
+
+                        <label class="shipping-option-row">
+                            <input type="radio" name="deliveryChoice" value="ship" checked>
+                            <div class="shipping-option-main">
+                                <span class="shipping-option-name">Ship it to me</span>
+                            </div>
+                        </label>
+
+                        <label class="shipping-option-row">
+                            <input type="radio" name="deliveryChoice" value="pickup">
+                            <div class="shipping-option-main">
+                                <span>
+                                    <span class="shipping-option-name">Pick up at the shop</span>
+                                    <span class="delivery-choice-detail">211 N Front St, Central Point · Tue–Sun, 11am–8pm</span>
+                                </span>
+                                <span class="shipping-option-price">Free</span>
+                            </div>
+                        </label>
+
+                        <p class="checkout-note delivery-pickup-note hidden" id="pickupNote">
+                            We'll email you when your order is ready. Please wait for that email before coming in.
+                        </p>
+
+                    </fieldset>
+
+
+                    <div id="shippingAddressFields">
+
                     <div class="form-group">
 
                         <label for="customerAddress1">
@@ -173,6 +206,8 @@
 
                     </div>
 
+                    </div>
+
 
                     <div class="form-group">
 
@@ -190,7 +225,7 @@
                 </form>
 
 
-                <div class="shipping-section">
+                <div class="shipping-section" id="shippingSection">
 
                     <label class="shipping-section-label">Shipping</label>
 
