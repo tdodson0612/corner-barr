@@ -540,6 +540,38 @@ function isFreeShippingEligible() {
 ========================================= */
 
 let deliveryChoice = "ship";
+let pickupInfo = { enabled: false };   // from /api/pickup (town only, never the address)
+
+// Shows or hides the pickup choice at checkout, based on Ashley's
+// Manage Shop > Shipping > Local Pickup settings.
+async function loadPickupOption() {
+
+    try {
+        const response = await fetch("/api/pickup");
+        pickupInfo = response.ok ? await response.json() : { enabled: false };
+    } catch (err) {
+        pickupInfo = { enabled: false };
+    }
+
+    const row = document.getElementById("pickupOptionRow");
+    const area = document.getElementById("pickupAreaText");
+
+    if (row) {
+        row.classList.toggle("hidden", !pickupInfo.enabled);
+    }
+
+    if (area && pickupInfo.enabled) {
+        area.textContent = [
+            `${pickupInfo.areaLabel} · exact address emailed when your order is ready`,
+            pickupInfo.instructions
+        ].filter(Boolean).join(" · ");
+    }
+
+    if (!pickupInfo.enabled && isPickupChosen()) {
+        setDeliveryChoice("ship");
+    }
+
+}
 
 const ADDRESS_FIELD_IDS = ["customerAddress1", "customerCity", "customerState", "customerZip"];
 
@@ -1172,7 +1204,7 @@ function showOrderConfirmation(details) {
             through PayPal${details && details.id ? ` (reference ${escapeHtml(details.id)})` : ""}.
         </p>
         ${isPickupChosen()
-            ? `<p class="checkout-note"><strong>Local pickup:</strong> we'll email you when your order is ready to pick up at 211 N Front St, Central Point (Tuesday to Sunday, 11am to 8pm).</p>`
+            ? `<p class="checkout-note"><strong>Local pickup:</strong> we'll email you the pickup address and instructions when your order is ready.</p>`
             : ""}
     `;
 
@@ -1213,6 +1245,9 @@ async function openCheckout() {
 
         await loadShippingData();
         renderShippingOptions();
+
+        // Pickup choice (only if switched on). Never blocks checkout.
+        await loadPickupOption();
 
         // Discount code box + welcome offer. Never blocks checkout.
         await setupCheckoutDiscount().catch(err => console.error("Discount setup failed:", err));
@@ -1631,7 +1666,7 @@ function renderMyOrders(orders) {
         }
 
         if (isPickupOrder && order.shipping_status !== "canceled") {
-            shipDateInfo += `<div class="order-card-shipping">Local pickup: 211 N Front St, Central Point · Tue–Sun, 11am–8pm</div>`;
+            shipDateInfo += `<div class="order-card-shipping">Local pickup: the address and instructions are in your "ready for pickup" email.</div>`;
         }
 
         const refundInfo = Number(order.refunded_amount) > 0
@@ -2829,6 +2864,10 @@ function switchAdminTab(tab) {
             console.error(err);
             showAdminError("Could not load shipping settings.");
         });
+        loadAdminPickup().catch(err => {
+            console.error(err);
+            showAdminError("Could not load pickup settings.");
+        });
     }
 
     if (showingCategories) {
@@ -3528,6 +3567,11 @@ function wireSharedEventListeners() {
     const adminTabSubscriptions = document.getElementById("adminTabSubscriptions");
     if (adminTabSubscriptions) {
         adminTabSubscriptions.addEventListener("click", () => switchAdminTab("subscriptions"));
+    }
+
+    const adminPickupSaveButton = document.getElementById("adminPickupSaveButton");
+    if (adminPickupSaveButton) {
+        adminPickupSaveButton.addEventListener("click", saveAdminPickup);
     }
 
     const adminTabDiscounts = document.getElementById("adminTabDiscounts");
@@ -5121,6 +5165,64 @@ async function addAdminSubscription() {
         nameInput.value = "";
         await loadAdminSubscriptions();
         alert(`"${name}" was added! Fill in its details and price, then tap Save.`);
+    } catch (err) {
+        showAdminError(err.message);
+    } finally {
+        button.disabled = false;
+    }
+
+}
+
+
+/* =========================================
+   ADMIN — LOCAL PICKUP (in the Shipping tab, owner only)
+========================================= */
+
+function showAdminPickupStatus(settings) {
+
+    const status = document.getElementById("adminPickupStatus");
+
+    if (!status) {
+        return;
+    }
+
+    status.innerHTML = settings && settings.enabled
+        ? "<strong>ON:</strong> customers can choose local pickup at checkout."
+        : "<strong>OFF:</strong> customers can't choose pickup. Only shipping is offered.";
+
+}
+
+async function loadAdminPickup() {
+
+    const settings = await sendSubscriptionRequest("/api/admin/pickup", "GET");
+
+    document.getElementById("adminPickupArea").value = settings.area_label || "";
+    document.getElementById("adminPickupAddress").value = settings.address || "";
+    document.getElementById("adminPickupInstructions").value = settings.instructions || "";
+    document.getElementById("adminPickupEnabled").checked = Boolean(settings.enabled);
+
+    showAdminPickupStatus(settings);
+
+}
+
+async function saveAdminPickup() {
+
+    clearAdminError();
+
+    const button = document.getElementById("adminPickupSaveButton");
+    const payload = {
+        area_label: document.getElementById("adminPickupArea").value,
+        address: document.getElementById("adminPickupAddress").value,
+        instructions: document.getElementById("adminPickupInstructions").value,
+        enabled: document.getElementById("adminPickupEnabled").checked
+    };
+
+    button.disabled = true;
+
+    try {
+        const saved = await sendSubscriptionRequest("/api/admin/pickup", "PUT", payload);
+        showAdminPickupStatus(saved);
+        alert(saved.enabled ? "Saved. Local pickup is ON." : "Saved. Local pickup is OFF.");
     } catch (err) {
         showAdminError(err.message);
     } finally {

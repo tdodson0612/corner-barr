@@ -18,6 +18,7 @@ const { emailOwnerNewOrder, emailCustomerOrderReceived, emailCustomerShipped } =
 const { createSubscriptionBilling, registerSubscriptionBillingRoutes } = require("./data/subscriptionBilling");
 const { createDiscountHelpers, registerDiscountRoutes, orderTotals, paypalAmount, orderMoneyColumns } = require("./data/discounts");
 const discountHelpers = createDiscountHelpers({ supabaseAdmin });
+const { getPickupSettings, isPickupReady, registerPickupRoutes } = require("./data/pickup");
 
 const app = express();
 app.use(express.json());
@@ -255,6 +256,12 @@ function isPickupRequest(fulfillment) {
 async function resolveFulfillment(fulfillment, categoryTotals, shippingMethodId) {
 
     if (isPickupRequest(fulfillment)) {
+
+        // Only when Ashley has pickup switched on (Manage Shop > Shipping).
+        if (!isPickupReady(await getPickupSettings())) {
+            throw new Error("Local pickup isn't available right now. Please choose shipping.");
+        }
+
         return { shippingCost: 0, shippingMethodName: "Local Pickup", fulfillment: "pickup" };
     }
 
@@ -2707,6 +2714,7 @@ require("./data/seo")(app, { supabaseAdmin });
 registerCategoryRoutes(app, { requireOwner, supabaseAdmin, helpers: categoryHelpers });
 require("./data/guestReviews")(app, { express, requireOwner, supabaseAdmin, createNotification });
 require("./data/subscriptions")(app, { requireOwner, supabaseAdmin });
+registerPickupRoutes(app, { requireOwner });
 registerDiscountRoutes(app, { requireOwner, supabaseAdmin, getAuthContext, priceCart, helpers: discountHelpers });
 
 const subscriptionBilling = createSubscriptionBilling({

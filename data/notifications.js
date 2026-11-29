@@ -48,7 +48,7 @@ const PICKUP_STATUS_MESSAGES = {
     },
     shipped: {
         title: "Your order is ready for pickup!",
-        body: "Come get it at 211 N Front St, Central Point. Open Tuesday to Sunday, 11am to 8pm."
+        body: "Check your email for the pickup address and instructions."
     },
     delivered: {
         title: "Thanks for picking up your order!",

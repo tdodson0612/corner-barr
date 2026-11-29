@@ -111,9 +111,25 @@ function addressHtml(order) {
 
 }
 
-const PICKUP_INFO_HTML = `
-    <p><strong>Corner Barr</strong><br>211 N Front St<br>Central Point, OR 97502<br>Open Tuesday to Sunday, 11am to 8pm</p>
-`;
+const { getPickupSettings } = require("./pickup");
+
+// The pickup address is private (never on the website). It's only sent in
+// the "ready for pickup" email.
+function pickupAddressHtml(settings) {
+
+    if (!settings || !String(settings.address || "").trim()) {
+        return `<p>Please reply to this email and we'll send you the pickup details.</p>`;
+    }
+
+    const lines = String(settings.address).trim().split(/\r?\n/).map(escapeHtml).join("<br>");
+    const instructions = String(settings.instructions || "").trim();
+
+    return `
+        <p><strong>Pickup address</strong><br>${lines}</p>
+        ${instructions ? `<p>${escapeHtml(instructions).replace(/\r?\n/g, "<br>")}</p>` : ""}
+    `;
+
+}
 
 function isPickup(order) {
     return order && order.fulfillment === "pickup";
@@ -203,10 +219,8 @@ async function emailCustomerOrderReceived(order) {
 
     const html = isPickup(order)
         ? layout("Thanks for your order!", `
-        <p>Hi ${escapeHtml(order.customer_name || "there")}, we've received your order and we're getting it ready. We'll email you again when it's ready for pickup. Please wait for that email before coming in.</p>
+        <p>Hi ${escapeHtml(order.customer_name || "there")}, we've received your order and we're getting it ready. You chose local pickup: we'll email you the pickup address and instructions as soon as your order is ready.</p>
         <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}${totalsHtml(order)}</table>
-        <h3 style="font-size:15px;margin-top:20px;">Pick up at</h3>
-        ${PICKUP_INFO_HTML}
     `)
         : layout("Thanks for your order!", `
         <p>Hi ${escapeHtml(order.customer_name || "there")}, we've received your order and we're getting it ready. We'll email you again when it ships.</p>
@@ -224,9 +238,11 @@ async function emailCustomerShipped(order) {
     // Pickup orders: "shipped" means "ready for pickup".
     if (isPickup(order)) {
 
+        const settings = await getPickupSettings();
+
         const pickupHtml = layout("Your order is ready for pickup!", `
-            <p>Hi ${escapeHtml(order.customer_name || "there")}, good news: your Corner Barr order is ready. Come pick it up anytime we're open.</p>
-            ${PICKUP_INFO_HTML}
+            <p>Hi ${escapeHtml(order.customer_name || "there")}, good news: your Corner Barr order is ready to pick up.</p>
+            ${pickupAddressHtml(settings)}
             <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}</table>
         `);
 

@@ -95,19 +95,21 @@
                             </div>
                         </label>
 
-                        <label class="shipping-option-row">
+                        <!-- Hidden unless Ashley has pickup switched on
+                             (Manage Shop > Shipping > Local Pickup). -->
+                        <label class="shipping-option-row hidden" id="pickupOptionRow">
                             <input type="radio" name="deliveryChoice" value="pickup">
                             <div class="shipping-option-main">
                                 <span>
-                                    <span class="shipping-option-name">Pick up at the shop</span>
-                                    <span class="delivery-choice-detail">211 N Front St, Central Point · Tue–Sun, 11am–8pm</span>
+                                    <span class="shipping-option-name">Local pickup</span>
+                                    <span class="delivery-choice-detail" id="pickupAreaText"></span>
                                 </span>
                                 <span class="shipping-option-price">Free</span>
                             </div>
                         </label>
 
                         <p class="checkout-note delivery-pickup-note hidden" id="pickupNote">
-                            We'll email you when your order is ready. Please wait for that email before coming in.
+                            We'll email you the pickup address and instructions when your order is ready.
                         </p>
 
                     </fieldset>

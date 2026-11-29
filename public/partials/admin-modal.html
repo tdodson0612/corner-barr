@@ -361,6 +361,40 @@
 
                 <div id="adminCategoryThresholdsList" class="admin-category-thresholds-list"></div>
 
+                <h3 class="admin-shipping-thresholds-heading">Local Pickup</h3>
+                <p class="checkout-note">
+                    When this is on, customers can choose free local pickup at checkout instead of shipping.
+                    The website only shows the <strong>area</strong> (like a town). The exact
+                    <strong>pickup address is private</strong>: it's only emailed to the customer when you set
+                    their order to "Ready for pickup."
+                </p>
+
+                <div class="form-group">
+                    <label for="adminPickupArea">Area customers see at checkout (town only, no street address)</label>
+                    <input id="adminPickupArea" type="text" maxlength="80" placeholder="e.g. Central Point, OR">
+                </div>
+
+                <div class="form-group">
+                    <label for="adminPickupAddress">Pickup address (private: only in the "ready" email)</label>
+                    <textarea id="adminPickupAddress" rows="3" maxlength="300" placeholder="Street address, city, state, zip"></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label for="adminPickupInstructions">Pickup hours or instructions (shown at checkout and in the email)</label>
+                    <textarea id="adminPickupInstructions" rows="3" maxlength="500" placeholder="e.g. Pickup Tue–Sun, 11am–8pm. Text me when you're on your way."></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="adminPickupEnabled">
+                        <span><strong>Offer local pickup at checkout</strong></span>
+                    </label>
+                </div>
+
+                <p class="checkout-note" id="adminPickupStatus"></p>
+
+                <button type="button" class="primary-button" id="adminPickupSaveButton">Save Pickup Settings</button>
+
             </div>
 
         </div>
