@@ -5706,3 +5706,18 @@ main:focus {
     font-weight: 600;
     line-height: 1.45;
 }
+
+
+/* =========================================
+   UPDATE 30: FIRST / LAST NAME ON SIGN-UP
+========================================= */
+
+#accountNameRow:not(.hidden) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+#accountNameRow .form-group {
+    min-width: 0;
+}

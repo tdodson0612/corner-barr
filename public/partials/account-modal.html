@@ -37,6 +37,20 @@
 
                 <form id="accountForm">
 
+                    <!-- Only shown when creating an account (optional). Saved
+                         with the account and shown in Ashley's "New account"
+                         email so she can add names to Mailchimp. -->
+                    <div class="form-row hidden" id="accountNameRow">
+                        <div class="form-group">
+                            <label for="accountFirstName">First name</label>
+                            <input id="accountFirstName" type="text" maxlength="50" autocomplete="given-name" placeholder="Optional">
+                        </div>
+                        <div class="form-group">
+                            <label for="accountLastName">Last name</label>
+                            <input id="accountLastName" type="text" maxlength="50" autocomplete="family-name" placeholder="Optional">
+                        </div>
+                    </div>
+
                     <div class="form-group">
                         <label for="accountEmail">Email</label>
                         <input

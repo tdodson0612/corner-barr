@@ -2082,6 +2082,11 @@ function setAccountMode(signUp) {
         optInGroup.classList.toggle("hidden", !signUp);
     }
 
+    const nameRow = document.getElementById("accountNameRow");
+    if (nameRow) {
+        nameRow.classList.toggle("hidden", !signUp);
+    }
+
 }
 
 
@@ -2117,6 +2122,13 @@ async function handleAccountSubmit(event) {
             const optInBox = document.getElementById("marketingOptIn");
             const marketingOptIn = Boolean(optInBox && optInBox.checked);
 
+            const nameValue = id => {
+                const input = document.getElementById(id);
+                return input ? input.value.trim().substring(0, 50) : "";
+            };
+            const firstName = nameValue("accountFirstName");
+            const lastName = nameValue("accountLastName");
+
             const { data, error } = await supabaseClient.auth.signUp({
                 email,
                 password,
@@ -2126,7 +2138,7 @@ async function handleAccountSubmit(event) {
                     emailRedirectTo: `${window.location.origin}/email-confirmed.html`,
                     // Saved with the account. Ashley's "New account" email
                     // says whether they asked for deals emails.
-                    data: { marketing_opt_in: marketingOptIn }
+                    data: { marketing_opt_in: marketingOptIn, first_name: firstName, last_name: lastName }
                 }
             });
 

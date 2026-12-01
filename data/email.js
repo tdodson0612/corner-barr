@@ -269,7 +269,9 @@ async function emailCustomerShipped(order) {
 }
 
 // Ashley: a new website account (from data/signupAlerts.js).
-async function emailOwnerNewSignup({ email, createdAt, wantsMarketing }) {
+async function emailOwnerNewSignup({ email, firstName, lastName, createdAt, wantsMarketing }) {
+
+    const fullName = [firstName, lastName].filter(Boolean).join(" ");
 
     const when = createdAt
         ? new Date(createdAt).toLocaleString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "medium", timeStyle: "short" })
@@ -277,7 +279,8 @@ async function emailOwnerNewSignup({ email, createdAt, wantsMarketing }) {
 
     const html = layout("New website account", `
         <p>Someone just created an account on cornerbarr.com.</p>
-        <p><strong>Email:</strong> ${escapeHtml(email)}<br>
+        <p><strong>Name:</strong> ${fullName ? escapeHtml(fullName) : "(not given)"}<br>
+           <strong>Email:</strong> ${escapeHtml(email)}<br>
            ${when ? `<strong>Signed up:</strong> ${escapeHtml(when)}<br>` : ""}
            <strong>Wants deals and news emails:</strong> ${wantsMarketing ? "YES" : "NO"}</p>
         ${wantsMarketing
@@ -287,7 +290,7 @@ async function emailOwnerNewSignup({ email, createdAt, wantsMarketing }) {
 
     await sendEmail({
         to: OWNER_EMAIL,
-        subject: `New account: ${email}${wantsMarketing ? " (wants emails, add to Mailchimp)" : ""}`,
+        subject: `New account: ${fullName ? `${fullName} (${email})` : email}${wantsMarketing ? " (wants emails, add to Mailchimp)" : ""}`,
         html
     });
 

@@ -136,8 +136,13 @@ async function checkForNewSignups() {
                 continue;
             }
 
+            const meta = user.user_metadata || {};
+            const cleanName = value => (typeof value === "string" ? value.trim().substring(0, 50) : "");
+
             await emailOwnerNewSignup({
                 email: user.email,
+                firstName: cleanName(meta.first_name),
+                lastName: cleanName(meta.last_name),
                 createdAt: user.created_at,
                 wantsMarketing: wantsMarketing(user)
             });
