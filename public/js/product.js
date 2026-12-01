@@ -558,7 +558,7 @@ function handleAddToCart() {
     cart.push(item);
     saveCart();
     renderCart();
-    openCart();
+    showAddedToCartNotice(item.name);
 
 }
 

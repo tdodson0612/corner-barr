@@ -5721,3 +5721,107 @@ main:focus {
 #accountNameRow .form-group {
     min-width: 0;
 }
+
+
+/* =========================================
+   UPDATE 31: "ADDED TO CART" NOTICE + CONTINUE SHOPPING
+========================================= */
+
+.added-to-cart-notice {
+    position: fixed;
+    top: 112px;
+    right: 20px;
+    z-index: 3000;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    width: min(360px, calc(100vw - 32px));
+    padding: 16px 18px;
+    border-left: 4px solid var(--forest);
+    border-radius: 4px;
+    background: var(--white);
+    box-shadow: 0 14px 36px rgba(31, 27, 20, 0.22);
+    color: var(--charcoal);
+    font-size: 14px;
+    line-height: 1.45;
+    opacity: 0;
+    transform: translateY(-10px);
+    pointer-events: none;
+    transition:
+        opacity 0.25s ease,
+        transform 0.35s var(--ease-out, ease);
+}
+
+.added-to-cart-notice.show {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.added-to-cart-check {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--forest);
+    color: var(--white);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.added-to-cart-hint {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.cart-button-bump {
+    animation: cb-cart-bump 0.6s var(--ease-out, ease);
+}
+
+@keyframes cb-cart-bump {
+    0%   { transform: scale(1); }
+    35%  { transform: scale(1.12); }
+    100% { transform: scale(1); }
+}
+
+.continue-shopping-button {
+    margin-top: 10px;
+}
+
+.continue-shopping-link {
+    margin: 4px 0 6px;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: var(--forest);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+@media (max-width: 850px) {
+    .added-to-cart-notice {
+        top: 150px;
+        right: 16px;
+        left: 16px;
+        width: auto;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .added-to-cart-notice {
+        transition: none;
+    }
+
+    .cart-button-bump {
+        animation: none;
+    }
+}

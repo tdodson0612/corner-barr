@@ -275,7 +275,7 @@ function addStandardProductToCart(product, category) {
 
     saveCart();
     renderCart();
-    openCart();
+    showAddedToCartNotice(item.name);
 
 }
 
@@ -435,10 +435,70 @@ function removeCartItem(itemId) {
 
 
 /* =========================================
+   "ADDED TO CART" NOTICE
+   Adding an item no longer opens the cart. Instead a short message
+   slides in and the Cart button at the top gives a little bounce, so the
+   customer keeps shopping and taps Cart when they're ready to check out.
+========================================= */
+
+let addedToCartTimer = null;
+
+function showAddedToCartNotice(itemName) {
+
+    let notice = document.getElementById("addedToCartNotice");
+
+    if (!notice) {
+        notice = document.createElement("div");
+        notice.id = "addedToCartNotice";
+        notice.className = "added-to-cart-notice";
+        notice.setAttribute("role", "status");
+        notice.setAttribute("aria-live", "polite");
+        document.body.appendChild(notice);
+    }
+
+    notice.innerHTML = `
+        <span class="added-to-cart-check" aria-hidden="true">✓</span>
+        <span>
+            <strong>${escapeHtml(itemName || "Item")}</strong> was added to your cart.
+            <span class="added-to-cart-hint">Tap <strong>Cart</strong> at the top when you're ready to check out.</span>
+        </span>
+    `;
+
+    // Restart the slide-in if it's already showing.
+    notice.classList.remove("show");
+    void notice.offsetWidth;
+    notice.classList.add("show");
+
+    if (cartButton) {
+        cartButton.classList.remove("cart-button-bump");
+        void cartButton.offsetWidth;
+        cartButton.classList.add("cart-button-bump");
+    }
+
+    clearTimeout(addedToCartTimer);
+    addedToCartTimer = setTimeout(() => notice.classList.remove("show"), 4000);
+
+}
+
+// "Continue Shopping": close the checkout and the cart, stay on this page.
+function continueShopping() {
+    closeCheckout();
+    closeCart();
+}
+
+
+/* =========================================
    CART DRAWER
 ========================================= */
 
+function hideAddedToCartNotice() {
+    clearTimeout(addedToCartTimer);
+    const notice = document.getElementById("addedToCartNotice");
+    if (notice) notice.classList.remove("show");
+}
+
 function openCart() {
+    hideAddedToCartNotice();
     cartDrawer.classList.add("open");
     cartOverlay.classList.add("open");
     document.body.style.overflow = "hidden";
@@ -3515,6 +3575,10 @@ function wireSharedEventListeners() {
     
     checkoutButton.addEventListener("click", openCheckout);
     closeCheckoutButton.addEventListener("click", closeCheckout);
+
+    document.querySelectorAll("[data-continue-shopping]").forEach(button => {
+        button.addEventListener("click", continueShopping);
+    });
 
     document.querySelectorAll('input[name="deliveryChoice"]').forEach(input => {
         input.addEventListener("change", () => {
