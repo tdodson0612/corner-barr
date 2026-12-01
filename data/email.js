@@ -268,4 +268,29 @@ async function emailCustomerShipped(order) {
 
 }
 
-module.exports = { emailOwnerNewOrder, emailCustomerOrderReceived, emailCustomerShipped };
+// Ashley: a new website account (from data/signupAlerts.js).
+async function emailOwnerNewSignup({ email, createdAt, wantsMarketing }) {
+
+    const when = createdAt
+        ? new Date(createdAt).toLocaleString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "medium", timeStyle: "short" })
+        : "";
+
+    const html = layout("New website account", `
+        <p>Someone just created an account on cornerbarr.com.</p>
+        <p><strong>Email:</strong> ${escapeHtml(email)}<br>
+           ${when ? `<strong>Signed up:</strong> ${escapeHtml(when)}<br>` : ""}
+           <strong>Wants deals and news emails:</strong> ${wantsMarketing ? "YES" : "NO"}</p>
+        ${wantsMarketing
+            ? `<p style="padding:12px;background:#e9f2ea;border-left:4px solid #26382d;"><strong>OK to add to Mailchimp.</strong> They checked "Email me about new items, sales and discount codes" when they signed up.</p>`
+            : `<p style="padding:12px;background:#f6ece4;border-left:4px solid #a3392b;"><strong>Please DON'T add this one to Mailchimp.</strong> They didn't check the box to get emails. (Mailchimp can suspend accounts that email people who didn't sign up for emails.)</p>`}
+    `);
+
+    await sendEmail({
+        to: OWNER_EMAIL,
+        subject: `New account: ${email}${wantsMarketing ? " (wants emails, add to Mailchimp)" : ""}`,
+        html
+    });
+
+}
+
+module.exports = { emailOwnerNewOrder, emailCustomerOrderReceived, emailCustomerShipped, emailOwnerNewSignup };

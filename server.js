@@ -2724,6 +2724,7 @@ const subscriptionBilling = createSubscriptionBilling({
 });
 registerSubscriptionBillingRoutes(app, { requireLogin, supabaseAdmin, billing: subscriptionBilling });
 subscriptionBilling.startBackgroundSync();
+require("./data/signupAlerts").startSignupAlerts();
 
 app.listen(PORT, () => {
     console.log(`Corner Barr server running at http://localhost:${PORT}`);

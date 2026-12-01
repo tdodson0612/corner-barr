@@ -2077,6 +2077,11 @@ function setAccountMode(signUp) {
     accountToggleText.textContent = signUp ? "Already have an account?" : "Don't have an account?";
     accountToggleMode.textContent = signUp ? "Log in" : "Create one";
 
+    const optInGroup = document.getElementById("marketingOptInGroup");
+    if (optInGroup) {
+        optInGroup.classList.toggle("hidden", !signUp);
+    }
+
 }
 
 
@@ -2109,13 +2114,19 @@ async function handleAccountSubmit(event) {
 
         if (isSignUpMode) {
 
+            const optInBox = document.getElementById("marketingOptIn");
+            const marketingOptIn = Boolean(optInBox && optInBox.checked);
+
             const { data, error } = await supabaseClient.auth.signUp({
                 email,
                 password,
                 options: {
                     // The link in the confirmation email brings the customer
                     // to a friendly "Your email is confirmed!" page.
-                    emailRedirectTo: `${window.location.origin}/email-confirmed.html`
+                    emailRedirectTo: `${window.location.origin}/email-confirmed.html`,
+                    // Saved with the account. Ashley's "New account" email
+                    // says whether they asked for deals emails.
+                    data: { marketing_opt_in: marketingOptIn }
                 }
             });
 
