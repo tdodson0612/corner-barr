@@ -1266,6 +1266,10 @@ function showOrderConfirmation(details) {
         ${isPickupChosen()
             ? `<p class="checkout-note"><strong>Local pickup:</strong> we'll email you the pickup address and instructions when your order is ready.</p>`
             : ""}
+        ${details && details.receiptUrl && /^https:\/\//.test(details.receiptUrl)
+            ? `<p class="checkout-note">${details.receiptNumber ? `Receipt #: <strong>${escapeHtml(details.receiptNumber)}</strong><br>` : ""}We also emailed you a receipt.</p>
+               <a class="secondary-button receipt-button" href="${escapeHtml(details.receiptUrl)}" target="_blank" rel="noopener">View or print receipt</a>`
+            : ""}
     `;
 
     orderConfirmation.style.display = "block";
@@ -1743,7 +1747,10 @@ function renderMyOrders(orders) {
                 ${shipDateInfo}
                 ${shippingInfo}
                 ${refundInfo}
-                <div class="order-card-total">${money(Number(order.subtotal))}</div>
+                <div class="order-card-total">${money(Number(order.subtotal) + Number(order.shipping_cost || 0))}</div>
+                ${order.receipt_url && /^https:\/\//.test(order.receipt_url)
+                    ? `<a class="order-card-receipt" href="${escapeHtml(order.receipt_url)}" target="_blank" rel="noopener">View receipt${order.receipt_number ? ` (${escapeHtml(order.receipt_number)})` : ""}</a>`
+                    : ""}
             </div>
         `;
 
@@ -3077,6 +3084,9 @@ function renderAdminOrdersList(orders) {
                     </div>
                     ${Number(order.discount_amount || 0) > 0
                         ? `<div class="admin-order-meta">Discount code: ${escapeHtml(order.discount_code || "")} (saved them ${money(Number(order.discount_amount))})</div>`
+                        : ""}
+                    ${order.receipt_url && /^https:\/\//.test(order.receipt_url)
+                        ? `<div class="admin-order-meta">Receipt ${escapeHtml(order.receipt_number || "")} · <a href="${escapeHtml(order.receipt_url)}" target="_blank" rel="noopener">View / print</a></div>`
                         : ""}
                     ${phoneHtml}
                     ${addressHtml}

@@ -112,6 +112,32 @@ function addressHtml(order) {
 }
 
 const { getPickupSettings } = require("./pickup");
+const { receiptUrl, receiptNumber, SELLER } = require("./receipts");
+
+// Receipt details at the top of order emails: number, date, payment, and
+// a button to the printable receipt / invoice.
+function receiptSummaryHtml(order) {
+
+    const when = order.created_at
+        ? new Date(order.created_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "long", timeStyle: "short" })
+        : "";
+
+    return `
+        <p style="margin:0 0 14px;padding:12px 14px;background:#f3efe7;font-size:14px;line-height:1.6;">
+            <strong>Receipt #:</strong> ${escapeHtml(receiptNumber(order.id))}<br>
+            ${when ? `<strong>Order date:</strong> ${escapeHtml(when)}<br>` : ""}
+            <strong>Payment:</strong> Paid with PayPal${order.paypal_order_id ? ` (reference ${escapeHtml(order.paypal_order_id)})` : ""}
+        </p>
+    `;
+
+}
+
+function receiptButtonHtml(order) {
+    return `
+        <p style="margin-top:22px;"><a href="${escapeHtml(receiptUrl(order.id))}" style="background:#2f4a36;color:#fff;padding:10px 18px;text-decoration:none;display:inline-block;">View or print your receipt</a></p>
+        <p style="color:#666;font-size:12px;">${escapeHtml(SELLER.name)} · ${escapeHtml(SELLER.street)}, ${escapeHtml(SELLER.cityLine)}</p>
+    `;
+}
 
 // The pickup address is private (never on the website). It's only sent in
 // the "ready for pickup" email.
@@ -194,6 +220,7 @@ async function sendEmail({ to, subject, html }) {
 async function emailOwnerNewOrder(order) {
 
     const html = layout(`New order from ${order.customer_name || order.customer_email || "a customer"}`, `
+        ${receiptSummaryHtml(order)}
         <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}${totalsHtml(order)}</table>
         ${isPickup(order)
             ? `<h3 style="font-size:15px;margin-top:20px;">LOCAL PICKUP</h3>
@@ -205,6 +232,7 @@ async function emailOwnerNewOrder(order) {
         ${order.customer_email ? `<p>Email: ${escapeHtml(order.customer_email)}</p>` : ""}
         ${order.customer_notes ? `<p>Notes: ${escapeHtml(order.customer_notes)}</p>` : ""}
         <p>Open <strong>Manage Shop → Orders</strong> on the website to see the order and any engraving photos.</p>
+        <p><a href="${escapeHtml(receiptUrl(order.id))}" style="color:#2f4a36;">Customer's receipt (printable)</a></p>
     `);
 
     await sendEmail({
@@ -220,16 +248,20 @@ async function emailCustomerOrderReceived(order) {
     const html = isPickup(order)
         ? layout("Thanks for your order!", `
         <p>Hi ${escapeHtml(order.customer_name || "there")}, we've received your order and we're getting it ready. You chose local pickup: we'll email you the pickup address and instructions as soon as your order is ready.</p>
+        ${receiptSummaryHtml(order)}
         <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}${totalsHtml(order)}</table>
+        ${receiptButtonHtml(order)}
     `)
         : layout("Thanks for your order!", `
         <p>Hi ${escapeHtml(order.customer_name || "there")}, we've received your order and we're getting it ready. We'll email you again when it ships.</p>
+        ${receiptSummaryHtml(order)}
         <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}${totalsHtml(order)}</table>
         <h3 style="font-size:15px;margin-top:20px;">Shipping to</h3>
         <p>${addressHtml(order)}</p>
+        ${receiptButtonHtml(order)}
     `);
 
-    await sendEmail({ to: order.customer_email, subject: "Your Corner Barr order is confirmed", html });
+    await sendEmail({ to: order.customer_email, subject: `Your Corner Barr order is confirmed (receipt ${receiptNumber(order.id)})`, html });
 
 }
 
@@ -243,7 +275,9 @@ async function emailCustomerShipped(order) {
         const pickupHtml = layout("Your order is ready for pickup!", `
             <p>Hi ${escapeHtml(order.customer_name || "there")}, good news: your Corner Barr order is ready to pick up.</p>
             ${pickupAddressHtml(settings)}
+            <p style="font-size:14px;"><strong>Receipt #:</strong> ${escapeHtml(receiptNumber(order.id))}</p>
             <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}</table>
+            ${receiptButtonHtml(order)}
         `);
 
         await sendEmail({ to: order.customer_email, subject: "Your Corner Barr order is ready for pickup", html: pickupHtml });
@@ -261,7 +295,9 @@ async function emailCustomerShipped(order) {
     const html = layout("Your order is on its way!", `
         <p>Hi ${escapeHtml(order.customer_name || "there")}, good news: your Corner Barr order has shipped.</p>
         ${trackingHtml}
+        <p style="font-size:14px;"><strong>Receipt #:</strong> ${escapeHtml(receiptNumber(order.id))}</p>
         <table style="width:100%;border-collapse:collapse;font-size:15px;">${itemsHtml(order)}</table>
+        ${receiptButtonHtml(order)}
     `);
 
     await sendEmail({ to: order.customer_email, subject: "Your Corner Barr order has shipped", html });

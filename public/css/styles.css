@@ -5825,3 +5825,23 @@ main:focus {
         animation: none;
     }
 }
+
+
+/* =========================================
+   UPDATE 32: RECEIPT LINKS
+========================================= */
+
+.receipt-button {
+    margin-top: 14px;
+}
+
+.order-card-receipt {
+    display: inline-block;
+    margin-top: 10px;
+    color: var(--forest);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    text-underline-offset: 3px;
+}

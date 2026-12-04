@@ -19,6 +19,15 @@ const { createSubscriptionBilling, registerSubscriptionBillingRoutes } = require
 const { createDiscountHelpers, registerDiscountRoutes, orderTotals, paypalAmount, orderMoneyColumns } = require("./data/discounts");
 const discountHelpers = createDiscountHelpers({ supabaseAdmin });
 const { getPickupSettings, isPickupReady, registerPickupRoutes } = require("./data/pickup");
+const { registerReceiptRoutes, receiptUrl, receiptNumber } = require("./data/receipts");
+
+// Adds the printable receipt link and receipt number to orders sent to the
+// browser (My Orders, Manage Shop > Orders).
+function withReceipt(order) {
+    return order && order.id
+        ? { ...order, receipt_url: receiptUrl(order.id), receipt_number: receiptNumber(order.id) }
+        : order;
+}
 
 const app = express();
 app.use(express.json());
@@ -1514,7 +1523,9 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
             await recordVaultResultIfPresent(auth.user.id, capture);
         }
 
-        res.json(capture);
+        res.json(insertedOrder && insertedOrder.id
+            ? { ...capture, receiptUrl: receiptUrl(insertedOrder.id), receiptNumber: receiptNumber(insertedOrder.id) }
+            : capture);
     } catch (err) {
         console.error(err);
         res.status(400).json({ error: err.message || "Could not capture order.", ...(err && err.isDiscountError ? { discountError: true } : {}) });
@@ -1538,7 +1549,7 @@ app.get("/api/orders/mine", requireLogin, async (req, res) => {
         return res.status(502).json({ error: "Could not load your orders." });
     }
 
-    res.json(data);
+    res.json((data || []).map(withReceipt));
 
 });
 
@@ -1558,7 +1569,7 @@ app.get("/api/admin/orders", requireOwner, async (req, res) => {
         return res.status(502).json({ error: "Could not load orders." });
     }
 
-    res.json(data);
+    res.json((data || []).map(withReceipt));
 
 });
 
@@ -1637,7 +1648,7 @@ app.put("/api/admin/orders/:id", requireOwner, async (req, res) => {
 
     }
 
-    res.json(data);
+    res.json(withReceipt(data));
 
 });
 
@@ -2448,7 +2459,9 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
             recordPaypalFee(insertedOrder.id, insertedOrder.paypal_order_id).catch(err => console.error("Could not record PayPal fee:", err));
         }
 
-        res.json(capture);
+        res.json(insertedOrder && insertedOrder.id
+            ? { ...capture, receiptUrl: receiptUrl(insertedOrder.id), receiptNumber: receiptNumber(insertedOrder.id) }
+            : capture);
 
     } catch (err) {
         console.error(err);
@@ -2715,6 +2728,7 @@ registerCategoryRoutes(app, { requireOwner, supabaseAdmin, helpers: categoryHelp
 require("./data/guestReviews")(app, { express, requireOwner, supabaseAdmin, createNotification });
 require("./data/subscriptions")(app, { requireOwner, supabaseAdmin });
 registerPickupRoutes(app, { requireOwner });
+registerReceiptRoutes(app);
 registerDiscountRoutes(app, { requireOwner, supabaseAdmin, getAuthContext, priceCart, helpers: discountHelpers });
 
 const subscriptionBilling = createSubscriptionBilling({
