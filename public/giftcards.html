@@ -1,0 +1,246 @@
+<!-- /corner-barr/giftcards.html -->
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <meta
+        name="description"
+        content="Give a Corner Barr digital gift card for handmade gifts from Southern Oregon. Any amount, emailed instantly or on the day you choose. Never expires."
+    >
+
+    <title>Gift Cards | Corner Barr Handmade Gifts</title>
+
+    <link rel="canonical" href="https://cornerbarr.com/giftcards.html">
+
+    <!-- Link previews (Facebook, texts, etc.) -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Corner Barr">
+    <meta property="og:title" content="Corner Barr Gift Cards">
+    <meta property="og:description" content="Give a Corner Barr digital gift card for handmade gifts from Southern Oregon. Emailed instantly or on the day you choose.">
+    <meta property="og:url" content="https://cornerbarr.com/giftcards.html">
+    <meta property="og:image" content="https://cornerbarr.com/assets/images/corner-barr-booth.jpg">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <link
+        rel="preconnect"
+        href="https://fonts.googleapis.com"
+    >
+
+    <link
+        rel="preconnect"
+        href="https://fonts.gstatic.com"
+        crossorigin
+    >
+
+    <link
+        href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Montserrat:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+    >
+
+    <link
+        rel="stylesheet"
+        href="css/styles.css"
+    >
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+</head>
+
+
+<body>
+
+
+    <div id="header-slot"></div>
+
+
+    <main id="main-content">
+
+        <section class="shop-section gift-page">
+
+            <div class="shop-header">
+
+                <p class="eyebrow">
+                    GIVE THE GIFT OF HANDMADE
+                </p>
+
+                <h2>
+                    Corner Barr Gift Cards
+                </h2>
+
+                <p>
+                    Let them pick their own handmade favorite. Choose any amount, add a personal
+                    message, and we'll email it right away or on the day you pick.
+                </p>
+
+            </div>
+
+
+            <div class="gift-layout">
+
+                <div class="gift-form-panel" id="giftFormPanel">
+
+                    <div class="gift-promo hidden" id="giftPromo"></div>
+
+                    <form id="giftCardForm" novalidate>
+
+                        <div class="form-group">
+
+                            <label>Amount</label>
+
+                            <div class="gift-amount-buttons" id="giftAmountButtons">
+                                <button type="button" class="gift-amount-button" data-gift-amount="25">$25</button>
+                                <button type="button" class="gift-amount-button" data-gift-amount="50">$50</button>
+                                <button type="button" class="gift-amount-button" data-gift-amount="100">$100</button>
+                                <button type="button" class="gift-amount-button" data-gift-amount="150">$150</button>
+                            </div>
+
+                            <label for="giftAmountInput" class="gift-sub-label">Or type any amount</label>
+
+                            <div class="gift-amount-input-row">
+                                <span>$</span>
+                                <input id="giftAmountInput" type="number" inputmode="decimal" min="10" max="500" step="0.01" placeholder="Any amount" required>
+                            </div>
+
+                            <p class="checkout-note" id="giftAmountHelp"></p>
+
+                        </div>
+
+
+                        <div class="form-group">
+
+                            <label>Who is it for?</label>
+
+                            <label class="gift-choice">
+                                <input type="radio" name="giftSendTo" value="recipient" checked>
+                                <span>Email it to someone <small>(you'll get a copy too)</small></span>
+                            </label>
+
+                            <label class="gift-choice">
+                                <input type="radio" name="giftSendTo" value="buyer">
+                                <span>Send it to me <small>(to print or forward myself)</small></span>
+                            </label>
+
+                        </div>
+
+
+                        <div id="giftRecipientFields">
+
+                            <div class="form-group">
+                                <label for="giftRecipientName">Their name</label>
+                                <input id="giftRecipientName" type="text" maxlength="100" placeholder="Who's the lucky person?" required>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="giftRecipientEmail">Their email</label>
+                                <input id="giftRecipientEmail" type="email" maxlength="200" placeholder="them@example.com" required>
+                            </div>
+
+                        </div>
+
+
+                        <div class="form-group">
+                            <label for="giftBuyerName">Your name</label>
+                            <input id="giftBuyerName" type="text" maxlength="100" placeholder="Your name" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="giftBuyerEmail">Your email</label>
+                            <input id="giftBuyerEmail" type="email" maxlength="200" placeholder="you@example.com" required>
+                            <p class="checkout-note">Your receipt (and a copy of the gift card code) goes here.</p>
+                        </div>
+
+
+                        <div class="form-group">
+                            <label for="giftMessage">Personal message (optional)</label>
+                            <textarea id="giftMessage" maxlength="500" rows="3" placeholder="Merry Christmas! Love, ..."></textarea>
+                        </div>
+
+
+                        <div class="form-group">
+
+                            <label>When should we send it?</label>
+
+                            <label class="gift-choice">
+                                <input type="radio" name="giftWhen" value="now" checked>
+                                <span>Right away</span>
+                            </label>
+
+                            <label class="gift-choice">
+                                <input type="radio" name="giftWhen" value="date">
+                                <span>On a day I choose <small>(sent about 8am Pacific)</small></span>
+                            </label>
+
+                            <input id="giftSendOn" type="date" class="hidden" aria-label="Day to send the gift card">
+
+                        </div>
+
+                    </form>
+
+
+                    <div class="gift-total" id="giftTotal"></div>
+
+                    <div id="giftError" class="checkout-error"></div>
+
+                    <div id="giftPaypalButtons" class="paypal-button-container"></div>
+
+                    <p class="checkout-note">
+                        Secured by PayPal. Pay with PayPal or a debit/credit card.
+                        Gift cards never expire and have no fees. They can be used on cornerbarr.com
+                        (not on subscription boxes). Gift card sales are final.
+                    </p>
+
+                </div>
+
+
+                <div class="gift-confirmation hidden" id="giftConfirmation"></div>
+
+
+                <aside class="gift-preview" aria-hidden="true">
+
+                    <div class="gift-preview-card">
+                        <div class="gift-preview-brand">CORNER BARR</div>
+                        <div class="gift-preview-sub">GIFT CARD</div>
+                        <div class="gift-preview-amount" id="giftPreviewAmount">$50.00</div>
+                        <div class="gift-preview-to" id="giftPreviewTo"></div>
+                        <div class="gift-preview-code">GIFT-XXXX-XXXX</div>
+                    </div>
+
+                    <ul class="gift-perks">
+                        <li>Delivered by email, instantly or on the day you choose</li>
+                        <li>Use it on anything in the shop, and keep what's left for next time</li>
+                        <li>Never expires, no fees</li>
+                    </ul>
+
+                </aside>
+
+            </div>
+
+        </section>
+
+    </main>
+
+
+    <div id="footer-slot"></div>
+
+    <div id="cart-drawer-slot"></div>
+    <div id="checkout-modal-slot"></div>
+    <div id="account-modal-slot"></div>
+    <div id="admin-modal-slot"></div>
+
+
+    <script src="js/partials.js"></script>
+    <script src="js/shared.js"></script>
+    <script src="js/giftcards.js"></script>
+
+</body>
+
+</html>

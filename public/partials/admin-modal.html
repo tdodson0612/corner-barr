@@ -31,6 +31,7 @@
                 <button type="button" class="admin-tab" id="adminTabReviews">Reviews</button>
                 <button type="button" class="admin-tab" id="adminTabSubscriptions">Subscriptions</button>
                 <button type="button" class="admin-tab" id="adminTabDiscounts">Discounts</button>
+                <button type="button" class="admin-tab" id="adminTabGiftCards">Gift Cards</button>
             </div>
 
             <div
@@ -285,6 +286,66 @@
                 </div>
 
                 <button type="button" class="primary-button" id="adminAddDiscountButton">Add Code</button>
+
+            </div>
+
+            <div class="admin-shipping-section hidden" id="adminGiftCardsSection">
+
+                <h3>Gift Cards</h3>
+                <p class="checkout-note">
+                    Customers buy digital gift cards on the <strong>Gift Cards</strong> page and get a code by email
+                    (like <strong>GIFT-7KQ4-M2XP</strong>). They type it at checkout, and anything left over stays on the card.
+                    You get an email every time one is sold. Gift card sales go straight to your PayPal like any order.
+                </p>
+                <p class="checkout-note">
+                    Oregon law: gift cards never expire and have no fees. If someone asks for a balance <strong>under $5</strong>
+                    in cash, pay them (cash, Venmo, PayPal...) and tap <strong>Cash out</strong> to set the card to $0.
+                </p>
+
+                <div class="admin-gift-settings" style="border:1px solid #e0d9cc; background:#fff; padding:14px; margin-bottom:16px;">
+
+                    <h4 style="margin-top:0;">Settings</h4>
+
+                    <div class="form-group">
+                        <label for="adminGiftMin">Smallest gift card ($)</label>
+                        <input id="adminGiftMin" type="number" min="1" step="1">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminGiftMax">Largest gift card ($)</label>
+                        <input id="adminGiftMax" type="number" min="1" step="1">
+                    </div>
+
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="adminGiftPromoOn">
+                            <span><strong>Bonus deal on</strong> (shown on the Gift Cards page)</span>
+                        </label>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminGiftPromoThreshold">Buy this much or more ($)</label>
+                        <input id="adminGiftPromoThreshold" type="number" min="1" step="1">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminGiftPromoBonus">...and get this much free on the same card ($)</label>
+                        <input id="adminGiftPromoBonus" type="number" min="0" step="1">
+                    </div>
+
+                    <button type="button" class="primary-button" id="adminGiftSettingsSave">Save Settings</button>
+                    <p class="checkout-note" id="adminGiftSettingsMessage" aria-live="polite"></p>
+
+                </div>
+
+                <p class="checkout-note" id="adminGiftSummary"></p>
+
+                <div class="form-group">
+                    <label for="adminGiftSearch">Find a gift card</label>
+                    <input id="adminGiftSearch" type="search" placeholder="Code, name or email" autocomplete="off">
+                </div>
+
+                <div id="adminGiftCardsList"></div>
 
             </div>
 

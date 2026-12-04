@@ -79,6 +79,7 @@ function totalsHtml(order) {
     const shipping = Number(order.shipping_cost || 0);
     const total = Number(order.subtotal || 0) + shipping;
     const discount = Number(order.discount_amount || 0);
+    const giftCard = Math.min(Number(order.gift_card_amount || 0), total);
 
     // With a discount code: the items' regular total, then the discount.
     // (order.subtotal is what was paid for the items, after the discount.)
@@ -94,6 +95,10 @@ function totalsHtml(order) {
             ? `<tr><td>Local pickup</td><td style="text-align:right;">Free</td></tr>`
             : `<tr><td>Shipping${order.shipping_method_name ? ` (${escapeHtml(order.shipping_method_name)})` : ""}</td><td style="text-align:right;">${money(shipping)}</td></tr>`}
         <tr><td><strong>Total</strong></td><td style="text-align:right;"><strong>${money(total)}</strong></td></tr>
+        ${giftCard > 0
+            ? `<tr><td>Paid with gift card${order.gift_card_code ? ` (${escapeHtml(maskCode(order.gift_card_code))})` : ""}</td><td style="text-align:right;">-${money(giftCard)}</td></tr>
+               <tr><td><strong>Paid with PayPal</strong></td><td style="text-align:right;"><strong>${money(total - giftCard)}</strong></td></tr>`
+            : ""}
     `;
 
 }
@@ -112,7 +117,7 @@ function addressHtml(order) {
 }
 
 const { getPickupSettings } = require("./pickup");
-const { receiptUrl, receiptNumber, SELLER } = require("./receipts");
+const { receiptUrl, receiptNumber, SELLER, maskCode } = require("./receipts");
 
 // Receipt details at the top of order emails: number, date, payment, and
 // a button to the printable receipt / invoice.
@@ -126,9 +131,28 @@ function receiptSummaryHtml(order) {
         <p style="margin:0 0 14px;padding:12px 14px;background:#f3efe7;font-size:14px;line-height:1.6;">
             <strong>Receipt #:</strong> ${escapeHtml(receiptNumber(order.id))}<br>
             ${when ? `<strong>Order date:</strong> ${escapeHtml(when)}<br>` : ""}
-            <strong>Payment:</strong> Paid with PayPal${order.paypal_order_id ? ` (reference ${escapeHtml(order.paypal_order_id)})` : ""}
+            <strong>Payment:</strong> ${paymentText(order)}
         </p>
     `;
+
+}
+
+// How the order was paid: PayPal, gift card, or both.
+function paymentText(order) {
+
+    const total = Number(order.subtotal || 0) + Number(order.shipping_cost || 0);
+    const gift = Math.min(Number(order.gift_card_amount || 0), total);
+    const paypalRef = order.paypal_order_id ? ` (reference ${escapeHtml(order.paypal_order_id)})` : "";
+
+    if (gift > 0 && Math.round((total - gift) * 100) > 0) {
+        return `${money(gift)} gift card + ${money(total - gift)} PayPal${paypalRef}`;
+    }
+
+    if (gift > 0) {
+        return "Paid with gift card";
+    }
+
+    return `Paid with PayPal${paypalRef}`;
 
 }
 
@@ -180,12 +204,15 @@ function layout(title, bodyHtml) {
 
 async function sendEmail({ to, subject, html }) {
 
+    // Returns true if the email was accepted for delivery, false if not
+    // (existing callers ignore this; gift cards use it to retry later).
+
     if (!RESEND_API_KEY) {
-        return; // Email not set up yet.
+        return false; // Email not set up yet.
     }
 
     if (!looksLikeEmail(to)) {
-        return;
+        return false;
     }
 
     try {
@@ -209,10 +236,14 @@ async function sendEmail({ to, subject, html }) {
         if (!response.ok) {
             const text = await response.text();
             console.error(`Email "${subject}" to ${to} failed:`, response.status, text);
+            return false;
         }
+
+        return true;
 
     } catch (err) {
         console.error(`Email "${subject}" to ${to} failed:`, err);
+        return false;
     }
 
 }
@@ -332,4 +363,125 @@ async function emailOwnerNewSignup({ email, firstName, lastName, createdAt, want
 
 }
 
-module.exports = { emailOwnerNewOrder, emailCustomerOrderReceived, emailCustomerShipped, emailOwnerNewSignup };
+/* =========================================
+   GIFT CARDS
+========================================= */
+
+// "2026-12-25" -> "December 25, 2026"
+function prettyDate(ymd) {
+    const parts = String(ymd || "").split("-").map(Number);
+    if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return String(ymd || "");
+    return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]))
+        .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
+}
+
+// The gift card itself: amount, code, message, and how to use it.
+function giftCardBoxHtml(card) {
+
+    const forName = card.send_to === "recipient" ? card.recipient_name : card.buyer_name;
+
+    return `
+        <div style="border:2px solid #2f4a36;border-radius:8px;padding:22px;margin:18px 0;text-align:center;background:#f3efe7;">
+            <p style="margin:0;font-size:13px;letter-spacing:3px;color:#2f4a36;">CORNER BARR GIFT CARD</p>
+            <p style="margin:10px 0 2px;font-size:34px;font-weight:bold;">${money(card.initial_balance)}</p>
+            ${forName ? `<p style="margin:4px 0;">For ${escapeHtml(forName)}</p>` : ""}
+            ${card.send_to === "recipient" && card.buyer_name ? `<p style="margin:4px 0;color:#666;">From ${escapeHtml(card.buyer_name)}</p>` : ""}
+            <p style="margin:16px 0 4px;font-size:12px;letter-spacing:2px;color:#666;">YOUR CODE</p>
+            <p style="margin:0;font:bold 26px/1.3 'Courier New',monospace;letter-spacing:3px;">${escapeHtml(card.code)}</p>
+        </div>
+        ${card.message ? `<p style="font-style:italic;font-size:16px;border-left:3px solid #2f4a36;padding-left:12px;">"${escapeHtml(card.message).replace(/\r?\n/g, "<br>")}"</p>` : ""}
+        <h3 style="font-size:15px;margin-top:20px;">How to use it</h3>
+        <ol style="padding-left:20px;line-height:1.6;">
+            <li>Shop at <a href="${SITE_URL}" style="color:#2f4a36;">cornerbarr.com</a> and add what you love to your cart.</li>
+            <li>At checkout, type the code above in the <strong>Gift card</strong> box and tap Apply.</li>
+            <li>Anything left over stays on the card for next time.</li>
+        </ol>
+        <p style="color:#666;font-size:13px;">This gift card never expires and has no fees. It can be used on cornerbarr.com (not on subscription boxes, and not in the shop).</p>
+        <p><a href="${SITE_URL}/shop.html" style="background:#2f4a36;color:#fff;padding:10px 18px;text-decoration:none;display:inline-block;">Start shopping</a></p>
+    `;
+
+}
+
+// Sends the gift card. "to" is "recipient" or "buyer". When it goes to the
+// recipient, the buyer gets a copy (marked as a copy).
+async function emailGiftCard(card, { to }) {
+
+    if (to === "recipient") {
+
+        const html = layout("You've received a gift card!", `
+            <p>Hi ${escapeHtml(card.recipient_name || "there")}, ${escapeHtml(card.buyer_name || "someone special")} sent you a Corner Barr gift card for handmade gifts from Southern Oregon. 🎁</p>
+            ${giftCardBoxHtml(card)}
+        `);
+
+        return sendEmail({
+            to: card.recipient_email,
+            subject: `${card.buyer_name || "Someone"} sent you a ${money(card.initial_balance)} Corner Barr gift card!`,
+            html
+        });
+
+    }
+
+    const html = layout("Your Corner Barr gift card", `
+        <p>Hi ${escapeHtml(card.buyer_name || "there")}, here's your gift card. Print this email or forward it, or keep the code to use yourself.</p>
+        ${giftCardBoxHtml(card)}
+    `);
+
+    return sendEmail({ to: card.buyer_email, subject: `Your ${money(card.initial_balance)} Corner Barr gift card`, html });
+
+}
+
+// The buyer's receipt (always sent right away, even when the gift card
+// itself is scheduled for later).
+async function emailGiftCardPurchaseReceipt(card, receiptLink) {
+
+    const sendingNote = card.send_to === "recipient"
+        ? (card.send_on && !card.sent_at
+            ? `We'll email the gift card to ${escapeHtml(card.recipient_name || card.recipient_email)} (${escapeHtml(card.recipient_email)}) on <strong>${escapeHtml(prettyDate(card.send_on))}</strong> at about 8am.`
+            : `We emailed the gift card to ${escapeHtml(card.recipient_name || card.recipient_email)} (${escapeHtml(card.recipient_email)}).`)
+        : (card.send_on && !card.sent_at
+            ? `We'll email the gift card to you on <strong>${escapeHtml(prettyDate(card.send_on))}</strong> at about 8am.`
+            : "We emailed the gift card to you in a separate email.");
+
+    const html = layout("Thanks for buying a gift card!", `
+        <p>Hi ${escapeHtml(card.buyer_name || "there")}, thank you! ${sendingNote}</p>
+        <table style="width:100%;border-collapse:collapse;font-size:15px;">
+            <tr><td style="padding:6px 0;">Corner Barr gift card</td><td style="padding:6px 0;text-align:right;">${money(card.amount_paid)}</td></tr>
+            ${Number(card.bonus_amount) > 0 ? `<tr><td style="padding:6px 0;">Bonus (free!)</td><td style="padding:6px 0;text-align:right;">+${money(card.bonus_amount)}</td></tr>` : ""}
+            <tr><td style="padding-top:10px;border-top:1px solid #ddd;"><strong>Gift card value</strong></td><td style="padding-top:10px;border-top:1px solid #ddd;text-align:right;"><strong>${money(card.initial_balance)}</strong></td></tr>
+            <tr><td><strong>Total paid</strong></td><td style="text-align:right;"><strong>${money(card.amount_paid)}</strong></td></tr>
+        </table>
+        <p style="margin-top:16px;">Gift card code: <strong style="font-family:'Courier New',monospace;letter-spacing:2px;">${escapeHtml(card.code)}</strong><br>
+        <span style="color:#666;font-size:13px;">Keep this email. If the gift card ever gets lost, reply and we'll send it again.</span></p>
+        ${receiptLink ? `<p><a href="${escapeHtml(receiptLink)}" style="background:#2f4a36;color:#fff;padding:10px 18px;text-decoration:none;display:inline-block;">View or print your receipt</a></p>` : ""}
+        <p style="color:#666;font-size:13px;">Gift card sales are final. Gift cards never expire and have no fees.</p>
+    `);
+
+    await sendEmail({ to: card.buyer_email, subject: `Your Corner Barr gift card receipt (${money(card.amount_paid)})`, html });
+
+}
+
+// Ashley: a gift card was sold.
+async function emailOwnerGiftCardSold(card) {
+
+    const html = layout("New gift card sold", `
+        <p><strong>${money(card.amount_paid)}</strong> gift card${Number(card.bonus_amount) > 0 ? ` (+${money(card.bonus_amount)} bonus = ${money(card.initial_balance)} value)` : ""}</p>
+        <p>Bought by: ${escapeHtml(card.buyer_name || "")} (${escapeHtml(card.buyer_email)})<br>
+           For: ${card.send_to === "recipient" ? `${escapeHtml(card.recipient_name || "")} (${escapeHtml(card.recipient_email || "")})` : "themselves"}<br>
+           ${card.send_on ? `Scheduled to send: ${escapeHtml(prettyDate(card.send_on))}<br>` : ""}
+           Code: ${escapeHtml(card.code)}</p>
+        <p>Nothing to ship. See all gift cards in <strong>Manage Shop → Gift Cards</strong>.</p>
+    `);
+
+    await sendEmail({ to: OWNER_EMAIL, subject: `Gift card sold: ${money(card.amount_paid)} from ${card.buyer_name || card.buyer_email}`, html });
+
+}
+
+module.exports = {
+    emailOwnerNewOrder,
+    emailCustomerOrderReceived,
+    emailCustomerShipped,
+    emailOwnerNewSignup,
+    emailGiftCard,
+    emailGiftCardPurchaseReceipt,
+    emailOwnerGiftCardSold
+};

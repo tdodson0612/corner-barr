@@ -417,7 +417,9 @@ function createDiscountHelpers({ supabaseAdmin }) {
    Everything in cents so the numbers sent to PayPal always add up.
 ========================================= */
 
-function orderTotals(itemsTotal, shippingCost, discount) {
+// giftCard (optional) = { amount } from data/giftCards.js. The gift card
+// pays part (or all) of the grand total; amountDue is what's left for PayPal.
+function orderTotals(itemsTotal, shippingCost, discount, giftCard) {
 
     const itemsCents = toCents(itemsTotal);
     const shippingCents = toCents(shippingCost);
@@ -425,20 +427,33 @@ function orderTotals(itemsTotal, shippingCost, discount) {
 
     const chargedItemsCents = itemsCents - discountCents;
     const grandCents = chargedItemsCents + shippingCents;
+    const giftCents = giftCard ? Math.max(0, Math.min(toCents(giftCard.amount), grandCents)) : 0;
 
     return {
         itemsTotal: centsToDollars(itemsCents),
         discountAmount: centsToDollars(discountCents),
         chargedItems: centsToDollars(chargedItemsCents),
         shippingCost: centsToDollars(shippingCents),
-        grandTotal: centsToDollars(grandCents)
+        grandTotal: centsToDollars(grandCents),
+        giftCardAmount: centsToDollars(giftCents),
+        amountDue: centsToDollars(grandCents - giftCents)
     };
 
 }
 
 // The amount block for a PayPal order. PayPal requires
 // value = item_total + shipping - discount.
+// When a gift card pays part of the order, only the amount left to pay is
+// sent (no breakdown, and no item list; see paypalItemsFor), which PayPal
+// always accepts.
 function paypalAmount(totals) {
+
+    if (totals.giftCardAmount > 0) {
+        return {
+            currency_code: "USD",
+            value: totals.amountDue.toFixed(2)
+        };
+    }
 
     const breakdown = {
         item_total: { currency_code: "USD", value: totals.itemsTotal.toFixed(2) },
@@ -479,32 +494,46 @@ function capturedTotal(capture) {
  * what we expected, the order is saved with PayPal's amount (so refunds
  * and records match the real payment) and a warning is logged.
  */
-function orderMoneyColumns(totals, discount, capture, paypalOrderId) {
+function orderMoneyColumns(totals, discount, capture, paypalOrderId, giftCard) {
 
     let chargedItems = totals.chargedItems;
     let discountAmount = totals.discountAmount;
 
-    const captured = capturedTotal(capture);
+    const giftCents = toCents(totals.giftCardAmount || 0);
+    // What PayPal should have taken (the gift card paid the rest).
+    const expectedPaypal = totals.amountDue !== undefined ? totals.amountDue : totals.grandTotal;
 
-    if (captured !== null && toCents(captured) !== toCents(totals.grandTotal)) {
+    const captured = capture ? capturedTotal(capture) : null;
+
+    if (captured !== null && toCents(captured) !== toCents(expectedPaypal)) {
 
         console.error(
             "WARNING — PayPal captured a different total than expected. Saving PayPal's amount.",
-            "PayPal order:", paypalOrderId, "expected:", totals.grandTotal, "captured:", captured
+            "PayPal order:", paypalOrderId, "expected:", expectedPaypal, "captured:", captured
         );
 
-        const itemsPaidCents = Math.max(0, toCents(captured) - toCents(totals.shippingCost));
+        const itemsPaidCents = Math.max(0, toCents(captured) + giftCents - toCents(totals.shippingCost));
         chargedItems = centsToDollars(itemsPaidCents);
         discountAmount = centsToDollars(Math.max(0, toCents(totals.itemsTotal) - itemsPaidCents));
 
     }
 
-    return {
+    const columns = {
         subtotal: chargedItems,
         shipping_cost: totals.shippingCost,
         discount_code: discount && discountAmount > 0 ? discount.code : null,
         discount_amount: discountAmount
     };
+
+    // Only added when a gift card was used, so orders without one save
+    // exactly as before.
+    if (giftCard && giftCents > 0) {
+        columns.gift_card_id = giftCard.id;
+        columns.gift_card_code = giftCard.code;
+        columns.gift_card_amount = centsToDollars(giftCents);
+    }
+
+    return columns;
 
 }
 

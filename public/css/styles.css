@@ -5845,3 +5845,263 @@ main:focus {
     text-transform: uppercase;
     text-underline-offset: 3px;
 }
+
+
+/* =========================================
+   UPDATE 33: GIFT CARDS
+========================================= */
+
+.gift-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+    gap: 50px;
+    align-items: start;
+}
+
+.gift-form-panel,
+.gift-confirmation {
+    background: var(--white, #fff);
+    border: 1px solid var(--border);
+    padding: 30px;
+}
+
+.gift-form-panel .form-group:first-child {
+    margin-top: 0;
+}
+
+.gift-form-panel .form-group label,
+.gift-page .form-group label {
+    color: var(--charcoal);
+}
+
+.gift-page input[type="text"],
+.gift-page input[type="email"],
+.gift-page input[type="number"],
+.gift-page input[type="date"],
+.gift-page textarea {
+    width: 100%;
+    padding: 14px 15px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: #fff;
+    color: var(--charcoal);
+    font: inherit;
+    outline: none;
+}
+
+.gift-page input::placeholder,
+.gift-page textarea::placeholder {
+    color: #999;
+}
+
+.gift-page input:focus,
+.gift-page textarea:focus {
+    border-color: var(--forest);
+}
+
+.gift-amount-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.gift-amount-button {
+    min-width: 76px;
+    padding: 12px 16px;
+    border: 1px solid var(--forest);
+    background: #fff;
+    color: var(--forest);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.gift-amount-button.active,
+.gift-amount-button:hover {
+    background: var(--forest);
+    color: #fff;
+}
+
+.gift-page .gift-sub-label {
+    margin-top: 16px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 12px;
+}
+
+.gift-amount-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 220px;
+}
+
+.gift-amount-input-row span {
+    font-weight: 700;
+    color: var(--forest);
+}
+
+.gift-page .gift-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+    cursor: pointer;
+}
+
+.gift-choice input {
+    margin-top: 3px;
+    accent-color: var(--forest);
+}
+
+.gift-choice small {
+    color: var(--muted);
+}
+
+#giftSendOn {
+    max-width: 240px;
+    margin-top: 6px;
+}
+
+.gift-promo {
+    margin-bottom: 22px;
+    padding: 14px 16px;
+    background: var(--cream);
+    border-left: 3px solid var(--forest);
+    font-size: 14px;
+}
+
+.gift-total {
+    margin-top: 26px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border);
+    font-size: 15px;
+}
+
+.gift-total:empty {
+    display: none;
+}
+
+.gift-bonus-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 2px 8px;
+    background: var(--forest);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+#giftPaypalButtons {
+    margin-top: 22px;
+}
+
+.gift-preview {
+    position: sticky;
+    top: 110px;
+}
+
+.gift-preview-card {
+    aspect-ratio: 1.6 / 1;
+    padding: 26px;
+    background: linear-gradient(135deg, var(--forest) 0%, var(--forest-dark) 100%);
+    color: var(--cream);
+    border-radius: 12px;
+    box-shadow: 0 18px 40px rgba(31, 27, 20, 0.25);
+    display: flex;
+    flex-direction: column;
+}
+
+.gift-preview-brand {
+    font-family: var(--serif);
+    font-size: 26px;
+    letter-spacing: 4px;
+    font-weight: 700;
+}
+
+.gift-preview-sub {
+    font-size: 10px;
+    letter-spacing: 3px;
+    opacity: 0.8;
+}
+
+.gift-preview-amount {
+    margin-top: auto;
+    font-family: var(--serif);
+    font-size: 44px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.gift-preview-to {
+    min-height: 18px;
+    margin-top: 6px;
+    font-size: 13px;
+}
+
+.gift-preview-code {
+    margin-top: 10px;
+    font-family: "Courier New", monospace;
+    font-size: 13px;
+    letter-spacing: 2px;
+    opacity: 0.75;
+}
+
+.gift-perks {
+    margin-top: 24px;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.8;
+}
+
+.gift-card-section {
+    margin-top: 18px;
+}
+
+.gift-card-pay {
+    margin-top: 20px;
+}
+
+.home-gift-card-link {
+    margin-left: 8px;
+}
+
+@media (max-width: 860px) {
+    .gift-layout {
+        grid-template-columns: 1fr;
+        gap: 30px;
+    }
+
+    .gift-preview {
+        position: static;
+        order: -1;
+    }
+
+    .gift-form-panel,
+    .gift-confirmation {
+        padding: 22px 18px;
+    }
+}
+
+/* Manage Shop > Gift Cards: number and search boxes on the light background */
+#adminGiftCardsSection input[type="number"],
+#adminGiftCardsSection input[type="search"] {
+    width: 100%;
+    max-width: 420px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: #ffffff;
+    color: var(--charcoal);
+    font-family: inherit;
+    font-size: 14px;
+}

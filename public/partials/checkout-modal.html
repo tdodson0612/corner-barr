@@ -268,15 +268,47 @@
                 </div>
 
 
+                <!-- Gift card. The server checks the balance and works out how
+                     much it pays (js/shared.js > GIFT CARDS AT CHECKOUT). -->
+                <div class="discount-section gift-card-section">
+
+                    <label class="shipping-section-label" for="giftCardInput">Gift card</label>
+
+                    <div class="discount-code-row" id="giftCardRow">
+                        <input
+                            id="giftCardInput"
+                            type="text"
+                            maxlength="20"
+                            autocomplete="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
+                            placeholder="GIFT-XXXX-XXXX"
+                        >
+                        <button type="button" class="secondary-button" id="applyGiftCardButton">Apply</button>
+                    </div>
+
+                    <div class="discount-applied hidden" id="giftCardApplied"></div>
+
+                    <p class="discount-message" id="giftCardMessage" aria-live="polite"></p>
+
+                </div>
+
+
                 <div class="checkout-summary-discount hidden" id="checkoutDiscountRow">
                     <span data-discount-label>Discount</span>
                     <span data-discount-amount></span>
                 </div>
 
 
+                <div class="checkout-summary-discount hidden" id="checkoutGiftCardRow">
+                    <span data-gift-label>Gift card</span>
+                    <span data-gift-amount></span>
+                </div>
+
+
                 <div class="checkout-summary">
 
-                    <span>
+                    <span id="checkoutTotalLabel">
                         Order total
                     </span>
 
@@ -309,6 +341,14 @@
                         <input type="checkbox" id="saveWalletCheckbox">
                         <span>Save my PayPal for next time</span>
                     </label>
+                </div>
+
+
+                <!-- Shown instead of PayPal when a gift card pays for everything. -->
+                <div class="gift-card-pay hidden" id="giftCardPayContainer">
+                    <button type="button" class="primary-button full-width" id="placeGiftCardOrderButton">
+                        Place order (paid by gift card)
+                    </button>
                 </div>
 
 

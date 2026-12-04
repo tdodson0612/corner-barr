@@ -20,6 +20,7 @@ const { createDiscountHelpers, registerDiscountRoutes, orderTotals, paypalAmount
 const discountHelpers = createDiscountHelpers({ supabaseAdmin });
 const { getPickupSettings, isPickupReady, registerPickupRoutes } = require("./data/pickup");
 const { registerReceiptRoutes, receiptUrl, receiptNumber } = require("./data/receipts");
+const giftCards = require("./data/giftCards");
 
 // Adds the printable receipt link and receipt number to orders sent to the
 // browser (My Orders, Manage Shop > Orders).
@@ -1226,7 +1227,7 @@ app.delete("/api/admin/products/:id/images/:imageId", requireOwner, async (req, 
 
 app.post("/api/orders", async (req, res) => {
     try {
-        const { cart, shippingMethodId, saveWallet, discountCode, customerEmail, fulfillment } = req.body;
+        const { cart, shippingMethodId, saveWallet, discountCode, customerEmail, fulfillment, giftCardCode } = req.body;
 
         // Fail fast with a clear message if something's already sold out —
         // this is a courtesy check only. The real, race-proof enforcement
@@ -1257,7 +1258,20 @@ app.post("/api/orders", async (req, res) => {
             checkLimits: true
         });
 
-        const totals = orderTotals(total, shippingCost, discount);
+        // Gift card (if any): pays part of the order; PayPal gets the rest.
+        const giftCard = await giftCards.resolveGiftCard({
+            rawCode: giftCardCode,
+            orderTotal: orderTotals(total, shippingCost, discount).grandTotal
+        });
+
+        const totals = orderTotals(total, shippingCost, discount, giftCard);
+
+        if (giftCard && totals.amountDue <= 0) {
+            return res.status(400).json({
+                error: "Your gift card covers this whole order. Please use the Place order button.",
+                giftCardCoversAll: true
+            });
+        }
 
         const accessToken = await getPayPalAccessToken();
 
@@ -1310,15 +1324,19 @@ app.post("/api/orders", async (req, res) => {
                 purchase_units: [
                     {
                         amount: paypalAmount(totals),
-                        items: lines.map(line => ({
-                            name: line.name.substring(0, 127),
-                            unit_amount: {
-                                currency_code: "USD",
-                                value: line.unitPrice.toFixed(2)
-                            },
-                            quantity: String(line.quantity)
-                        })),
-                        description: "Corner Barr order",
+                        // With a gift card, PayPal only gets the amount left to
+                        // pay (no item list), so its numbers always add up.
+                        ...(totals.giftCardAmount > 0 ? {} : {
+                            items: lines.map(line => ({
+                                name: line.name.substring(0, 127),
+                                unit_amount: {
+                                    currency_code: "USD",
+                                    value: line.unitPrice.toFixed(2)
+                                },
+                                quantity: String(line.quantity)
+                            }))
+                        }),
+                        description: totals.giftCardAmount > 0 ? "Corner Barr order (gift card applied)" : "Corner Barr order",
                         // Send funds to a specific PayPal account rather than
                         // whichever account owns the API app credentials.
                         // Omit this entirely to default back to the app owner.
@@ -1338,7 +1356,11 @@ app.post("/api/orders", async (req, res) => {
         res.json({ id: order.id });
     } catch (err) {
         console.error(err);
-        res.status(400).json({ error: err.message || "Could not create order.", ...(err && err.isDiscountError ? { discountError: true } : {}) });
+        res.status(400).json({
+            error: err.message || "Could not create order.",
+            ...(err && err.isDiscountError ? { discountError: true } : {}),
+            ...(err && err.isGiftCardError ? { giftCardError: true } : {})
+        });
     }
 });
 
@@ -1350,7 +1372,7 @@ app.post("/api/orders", async (req, res) => {
 app.post("/api/orders/:orderID/capture", async (req, res) => {
     try {
         const { orderID } = req.params;
-        const { cart, customer, shippingMethodId, discountCode, fulfillment } = req.body;
+        const { cart, customer, shippingMethodId, discountCode, fulfillment, giftCardCode } = req.body;
         const isPickup = isPickupRequest(fulfillment);
 
         // Defense in depth: the checkout form already marks address fields
@@ -1381,7 +1403,16 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
             checkLimits: false
         });
 
-        const totals = orderTotals(total, shippingCost, discount);
+        const giftCard = await giftCards.resolveGiftCard({
+            rawCode: giftCardCode,
+            orderTotal: orderTotals(total, shippingCost, discount).grandTotal
+        });
+
+        const totals = orderTotals(total, shippingCost, discount, giftCard);
+
+        if (giftCard && totals.amountDue <= 0) {
+            return res.status(409).json({ error: "Your gift card now covers this whole order. You haven't been charged. Please use the Place order button." });
+        }
 
         const accessToken = await getPayPalAccessToken();
 
@@ -1403,12 +1434,14 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
                 const approvedValue = approved?.purchase_units?.[0]?.amount?.value;
 
                 if (approvedValue !== undefined && Number.isFinite(Number(approvedValue))
-                    && Math.round(Number(approvedValue) * 100) !== Math.round(totals.grandTotal * 100)) {
+                    && Math.round(Number(approvedValue) * 100) !== Math.round(totals.amountDue * 100)) {
 
-                    console.error("Capture stopped: approved amount doesn't match the order.", orderID, approvedValue, totals.grandTotal);
+                    console.error("Capture stopped: approved amount doesn't match the order.", orderID, approvedValue, totals.amountDue);
 
                     return res.status(409).json({
-                        error: "Your order changed while you were paying (for example, the cart, shipping or pickup choice). You haven't been charged. Please try again."
+                        error: giftCard
+                            ? "Your order or gift card balance changed while you were paying. You haven't been charged. Please re-apply your gift card and try again."
+                            : "Your order changed while you were paying (for example, the cart, shipping or pickup choice). You haven't been charged. Please try again."
                     });
 
                 }
@@ -1419,21 +1452,49 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
             console.error("Could not double-check the PayPal amount (continuing):", lookupErr);
         }
 
-        const response = await fetch(
-            `${PAYPAL_API_BASE}/v2/checkout/orders/${orderID}/capture`,
-            {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `Bearer ${accessToken}`
-                }
-            }
-        );
+        // Take the gift card part FIRST (in one database step, so the same
+        // balance can't be spent twice). If PayPal then fails, it's put back.
+        let giftRedeem = null;
 
-        const capture = await response.json();
+        if (giftCard) {
+            giftRedeem = await giftCards.redeemGiftCard(giftCard.id, totals.giftCardAmount, `Order paid with PayPal ${orderID}`);
+        }
+
+        let response;
+        let capture;
+
+        try {
+
+            response = await fetch(
+                `${PAYPAL_API_BASE}/v2/checkout/orders/${orderID}/capture`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${accessToken}`
+                    }
+                }
+            );
+
+            capture = await response.json();
+
+        } catch (captureErr) {
+
+            if (giftRedeem) {
+                await giftCards.restoreGiftCard(giftCard.id, totals.giftCardAmount, `PayPal ${orderID} did not go through`);
+            }
+
+            throw captureErr;
+
+        }
 
         if (!response.ok) {
             console.error("PayPal capture error:", capture);
+
+            if (giftRedeem) {
+                await giftCards.restoreGiftCard(giftCard.id, totals.giftCardAmount, `PayPal ${orderID} did not go through`);
+            }
+
             return res.status(502).json({ error: "Could not capture payment." });
         }
 
@@ -1463,6 +1524,10 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
                 console.error("CRITICAL — could not find a capture ID to refund for PayPal order:", orderID);
             }
 
+            if (giftRedeem) {
+                await giftCards.restoreGiftCard(giftCard.id, totals.giftCardAmount, `Item sold out (PayPal ${orderID})`);
+            }
+
             return res.status(409).json({
                 error: "One or more items in your cart just sold out. Your payment has been refunded — please review your cart and try again."
             });
@@ -1486,7 +1551,7 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
                 fulfillment: isPickup ? "pickup" : "ship",
                 paypal_order_id: orderID,
                 paypal_capture_status: capture.status || null,
-                ...orderMoneyColumns(totals, discount, capture, orderID),
+                ...orderMoneyColumns(totals, discount, capture, orderID, giftCard),
                 shipping_method_name: shippingMethodName,
                 items: lines
             })
@@ -1499,9 +1564,14 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
             // loudly so it can be investigated.
             console.error(
                 "CRITICAL — payment succeeded but the order was NOT saved. Recreate it from PayPal order:",
-                orderID, "Customer email:", customer?.email || "(none)", insertError
+                orderID, "Customer email:", customer?.email || "(none)",
+                giftCard ? `Gift card ${giftCard.code} was charged ${totals.giftCardAmount}.` : "",
+                insertError
             );
         } else {
+            if (giftRedeem) {
+                await giftCards.linkRedeemToOrder(giftRedeem.transaction_id, insertedOrder.id);
+            }
             if (auth) {
                 await notifyOrderReceived(auth.user.id, insertedOrder.id);
             }
@@ -1528,8 +1598,165 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
             : capture);
     } catch (err) {
         console.error(err);
-        res.status(400).json({ error: err.message || "Could not capture order.", ...(err && err.isDiscountError ? { discountError: true } : {}) });
+        res.status(err && err.isGiftCardError ? 409 : 400).json({
+            error: err.message || "Could not capture order.",
+            ...(err && err.isDiscountError ? { discountError: true } : {}),
+            ...(err && err.isGiftCardError ? { giftCardError: true } : {})
+        });
     }
+});
+
+/* =========================================
+   PAY WITH A GIFT CARD ONLY (no PayPal)
+   When the gift card covers the whole order, checkout shows a
+   "Place order" button instead of the PayPal buttons and calls this.
+========================================= */
+
+// Gift cards being used right now (stops a double-click making two orders).
+const giftCardsInCheckout = new Set();
+
+app.post("/api/orders/pay-with-gift-card", async (req, res) => {
+
+    let lockedCardId = null;
+
+    try {
+
+        const { cart, customer, shippingMethodId, discountCode, fulfillment, giftCardCode } = req.body || {};
+        const isPickup = isPickupRequest(fulfillment);
+
+        const name = typeof customer?.name === "string" ? customer.name.trim() : "";
+        const email = typeof customer?.email === "string" ? customer.email.trim() : "";
+
+        if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ error: "Please fill in your name and email." });
+        }
+
+        const addressErrors = isPickup ? [] : validateShippingAddress(customer);
+
+        if (addressErrors.length > 0) {
+            return res.status(400).json({ error: addressErrors.join(" ") });
+        }
+
+        const stockCheck = await checkStockAvailability(cart);
+
+        if (!stockCheck.ok) {
+            const message = stockCheck.issues
+                .map(issue => `${issue.name} (only ${issue.available} left)`)
+                .join(", ");
+            return res.status(409).json({
+                error: `Some items in your cart aren't available in the quantity requested: ${message}.`
+            });
+        }
+
+        const { total, lines, categoryTotals } = await priceCart(cart);
+        const { shippingCost, shippingMethodName } = await resolveFulfillment(fulfillment, categoryTotals, shippingMethodId);
+
+        const auth = await getAuthContext(req);
+
+        const discount = await discountHelpers.resolveDiscount({
+            rawCode: discountCode,
+            itemsTotal: total,
+            userId: auth ? auth.user.id : null,
+            email,
+            checkLimits: true
+        });
+
+        const grandTotal = orderTotals(total, shippingCost, discount).grandTotal;
+        const giftCard = await giftCards.resolveGiftCard({ rawCode: giftCardCode, orderTotal: grandTotal });
+
+        if (!giftCard) {
+            return res.status(400).json({ error: "Please apply your gift card first." });
+        }
+
+        const totals = orderTotals(total, shippingCost, discount, giftCard);
+
+        if (totals.amountDue > 0) {
+            return res.status(409).json({
+                error: `Your gift card doesn't cover the whole order. Please pay the remaining $${totals.amountDue.toFixed(2)} with PayPal.`,
+                giftCardError: true
+            });
+        }
+
+        if (giftCardsInCheckout.has(giftCard.id)) {
+            return res.status(409).json({ error: "This gift card is already being used for an order. Please wait a moment." });
+        }
+
+        giftCardsInCheckout.add(giftCard.id);
+        lockedCardId = giftCard.id;
+
+        // Take the money off the card (one database step; fails if the
+        // balance isn't there any more).
+        const giftRedeem = await giftCards.redeemGiftCard(giftCard.id, totals.giftCardAmount, "Order paid with gift card");
+
+        try {
+            await decrementStockForOrder(lines);
+        } catch (stockErr) {
+            console.error("Stock unavailable for gift card order — putting the balance back:", stockErr);
+            await giftCards.restoreGiftCard(giftCard.id, totals.giftCardAmount, "Item sold out");
+            return res.status(409).json({
+                error: "One or more items in your cart just sold out. Nothing was taken off your gift card — please review your cart and try again."
+            });
+        }
+
+        const { data: insertedOrder, error: insertError } = await supabaseAdmin
+            .from("orders")
+            .insert({
+                user_id: auth ? auth.user.id : null,
+                customer_name: name.substring(0, 200),
+                customer_email: email.substring(0, 200),
+                customer_phone: customer?.phone || null,
+                customer_notes: customer?.notes || null,
+                ...buildAddressColumns(isPickup ? {} : customer),
+                fulfillment: isPickup ? "pickup" : "ship",
+                paypal_order_id: null,
+                paypal_capture_status: "COMPLETED",
+                ...orderMoneyColumns(totals, discount, null, null, giftCard),
+                shipping_method_name: shippingMethodName,
+                items: lines
+            })
+            .select()
+            .single();
+
+        if (insertError) {
+            console.error(
+                "CRITICAL — gift card order paid but NOT saved. Gift card", giftCard.code,
+                "was charged", totals.giftCardAmount, "Customer email:", email, "Items:", JSON.stringify(lines), insertError
+            );
+            return res.status(500).json({ error: "Your order went through but we couldn't save it. Please email Ashley@cornerbarr.com and we'll sort it out right away." });
+        }
+
+        await giftCards.linkRedeemToOrder(giftRedeem.transaction_id, insertedOrder.id);
+
+        if (auth) {
+            await notifyOrderReceived(auth.user.id, insertedOrder.id);
+        }
+
+        await notifyOwnerOfNewOrder(insertedOrder);
+        emailOwnerNewOrder(insertedOrder).catch(err => console.error("New order email failed:", err));
+        emailCustomerOrderReceived(insertedOrder).catch(err => console.error("Order confirmation email failed:", err));
+
+        res.json({
+            status: "COMPLETED",
+            id: insertedOrder.id,
+            paidWithGiftCard: true,
+            giftCardBalance: Number(giftRedeem.balance),
+            receiptUrl: receiptUrl(insertedOrder.id),
+            receiptNumber: receiptNumber(insertedOrder.id)
+        });
+
+    } catch (err) {
+        console.error(err);
+        res.status(err && err.isGiftCardError ? 409 : 400).json({
+            error: err.message || "Could not place the order.",
+            ...(err && err.isDiscountError ? { discountError: true } : {}),
+            ...(err && err.isGiftCardError ? { giftCardError: true } : {})
+        });
+    } finally {
+        if (lockedCardId) {
+            giftCardsInCheckout.delete(lockedCardId);
+        }
+    }
+
 });
 
 /* =========================================
@@ -1676,89 +1903,148 @@ app.post("/api/admin/orders/:id/refund", requireOwner, async (req, res) => {
             return res.status(404).json({ error: "Order not found." });
         }
 
-        const totalCharged = Number(order.subtotal) + Number(order.shipping_cost || 0);
-        const alreadyRefunded = Number(order.refunded_amount || 0);
-        const remaining = Math.round((totalCharged - alreadyRefunded) * 100) / 100;
+        // Money in cents so the split always adds up exactly.
+        const c = v => Math.round(Number(v || 0) * 100);
+        const totalChargedCents = c(order.subtotal) + c(order.shipping_cost);
+        // Part of the order may have been paid with a gift card. That part is
+        // refunded back onto the gift card; the PayPal part goes back to PayPal.
+        const giftPaidCents = Math.min(c(order.gift_card_amount), totalChargedCents);
+        const paypalPaidCents = totalChargedCents - giftPaidCents;
+        const paypalRefundedCents = c(order.refunded_amount);
+        const giftRefundedCents = c(order.gift_card_refunded);
+        const remainingCents = totalChargedCents - paypalRefundedCents - giftRefundedCents;
+        const requestedCents = c(refundAmount);
 
-        if (refundAmount > remaining) {
+        if (requestedCents > remainingCents) {
             return res.status(400).json({
-                error: `That's more than what's left to refund. $${remaining.toFixed(2)} remains refundable on this order.`
+                error: `That's more than what's left to refund. $${(Math.max(0, remainingCents) / 100).toFixed(2)} remains refundable on this order.`
             });
         }
 
-        if (!order.paypal_order_id) {
-            return res.status(400).json({ error: "This order has no associated PayPal transaction to refund." });
+        // PayPal first (up to what PayPal took), then the gift card.
+        const paypalPartCents = Math.min(requestedCents, Math.max(0, paypalPaidCents - paypalRefundedCents));
+        const giftPartCents = requestedCents - paypalPartCents;
+
+        if (giftPartCents > 0 && (!order.gift_card_id || giftPartCents > giftPaidCents - giftRefundedCents)) {
+            return res.status(400).json({ error: "Could not work out how to split this refund. Please try a smaller amount." });
         }
 
-        const accessToken = await getPayPalAccessToken();
+        let refundResult = null;
+        let newRefundedTotal = paypalRefundedCents / 100;
 
-        // Look up the capture fresh from PayPal rather than relying on
-        // anything stored locally — this works even for orders placed a
-        // long time ago, and always reflects PayPal's own current state.
-        const orderLookupResponse = await fetch(
-            `${PAYPAL_API_BASE}/v2/checkout/orders/${order.paypal_order_id}`,
-            { headers: { Authorization: `Bearer ${accessToken}` } }
-        );
+        if (paypalPartCents > 0) {
 
-        const paypalOrder = await orderLookupResponse.json();
-
-        if (!orderLookupResponse.ok) {
-            console.error("Could not look up PayPal order for refund:", paypalOrder);
-            return res.status(502).json({ error: "Could not find this order's payment on PayPal." });
-        }
-
-        const captureId = extractCaptureId(paypalOrder);
-
-        if (!captureId) {
-            return res.status(400).json({ error: "Could not find a completed payment to refund on this order." });
-        }
-
-        const refundResponse = await fetch(
-            `${PAYPAL_API_BASE}/v2/payments/captures/${captureId}/refund`,
-            {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `Bearer ${accessToken}`
-                },
-                body: JSON.stringify({
-                    amount: {
-                        value: refundAmount.toFixed(2),
-                        currency_code: "USD"
-                    }
-                })
+            if (!order.paypal_order_id) {
+                return res.status(400).json({ error: "This order has no associated PayPal transaction to refund." });
             }
-        );
 
-        const refundResult = await refundResponse.json();
+            const paypalPart = paypalPartCents / 100;
 
-        if (!refundResponse.ok) {
-            console.error("PayPal refund failed:", refundResult);
-            return res.status(502).json({ error: refundResult.message || "PayPal could not process this refund." });
+            const accessToken = await getPayPalAccessToken();
+
+            // Look up the capture fresh from PayPal rather than relying on
+            // anything stored locally — this works even for orders placed a
+            // long time ago, and always reflects PayPal's own current state.
+            const orderLookupResponse = await fetch(
+                `${PAYPAL_API_BASE}/v2/checkout/orders/${order.paypal_order_id}`,
+                { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+
+            const paypalOrder = await orderLookupResponse.json();
+
+            if (!orderLookupResponse.ok) {
+                console.error("Could not look up PayPal order for refund:", paypalOrder);
+                return res.status(502).json({ error: "Could not find this order's payment on PayPal." });
+            }
+
+            const captureId = extractCaptureId(paypalOrder);
+
+            if (!captureId) {
+                return res.status(400).json({ error: "Could not find a completed payment to refund on this order." });
+            }
+
+            const refundResponse = await fetch(
+                `${PAYPAL_API_BASE}/v2/payments/captures/${captureId}/refund`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${accessToken}`
+                    },
+                    body: JSON.stringify({
+                        amount: {
+                            value: paypalPart.toFixed(2),
+                            currency_code: "USD"
+                        }
+                    })
+                }
+            );
+
+            refundResult = await refundResponse.json();
+
+            if (!refundResponse.ok) {
+                console.error("PayPal refund failed:", refundResult);
+                return res.status(502).json({ error: refundResult.message || "PayPal could not process this refund." });
+            }
+
+            newRefundedTotal = (paypalRefundedCents + paypalPartCents) / 100;
+
+            const { error: updateError } = await supabaseAdmin
+                .from("orders")
+                .update({ refunded_amount: newRefundedTotal })
+                .eq("id", order.id);
+
+            if (updateError) {
+                console.error(
+                    "CRITICAL — PayPal refund succeeded but recording it failed. Refund ID:",
+                    refundResult.id, "Order:", order.id, updateError
+                );
+            }
+
         }
 
-        const newRefundedTotal = Math.round((alreadyRefunded + refundAmount) * 100) / 100;
+        let newGiftRefunded = giftRefundedCents / 100;
 
-        const { data: updatedOrder, error: updateError } = await supabaseAdmin
-            .from("orders")
-            .update({ refunded_amount: newRefundedTotal })
-            .eq("id", order.id)
-            .select()
-            .single();
+        if (giftPartCents > 0) {
 
-        if (updateError) {
-            console.error(
-                "CRITICAL — PayPal refund succeeded but recording it failed. Refund ID:",
-                refundResult.id, "Order:", order.id, updateError
-            );
+            const giftPart = giftPartCents / 100;
+
+            try {
+                await giftCards.creditGiftCard(order.gift_card_id, giftPart, "refund", order.id, `Refund on order ${receiptNumber(order.id)}`);
+            } catch (giftErr) {
+                console.error("Gift card refund failed:", order.id, giftErr);
+                return res.status(502).json({
+                    error: paypalPartCents > 0
+                        ? `$${(paypalPartCents / 100).toFixed(2)} was refunded to PayPal, but the $${giftPart.toFixed(2)} gift card part could not be put back. Please try refunding $${giftPart.toFixed(2)} again.`
+                        : "Could not put the money back on the gift card. Please try again."
+                });
+            }
+
+            newGiftRefunded = (giftRefundedCents + giftPartCents) / 100;
+
+            const { error: giftUpdateError } = await supabaseAdmin
+                .from("orders")
+                .update({ gift_card_refunded: newGiftRefunded })
+                .eq("id", order.id);
+
+            if (giftUpdateError) {
+                console.error(
+                    "CRITICAL — gift card was refunded but recording it on the order failed. Order:",
+                    order.id, "amount:", giftPart, giftUpdateError
+                );
+            }
+
         }
 
         await notifyCustomerOfRefund(order, refundAmount);
 
         res.json({
             refunded_amount: newRefundedTotal,
-            remaining_refundable: Math.round((totalCharged - newRefundedTotal) * 100) / 100,
-            paypal_refund_id: refundResult.id
+            gift_card_refunded: newGiftRefunded,
+            refunded_to_paypal: paypalPartCents / 100,
+            refunded_to_gift_card: giftPartCents / 100,
+            remaining_refundable: (remainingCents - requestedCents) / 100,
+            paypal_refund_id: refundResult ? refundResult.id : null
         });
 
     } catch (err) {
@@ -2282,6 +2568,12 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
         const { cart, customer, shippingMethodId, savedMethodId, discountCode, fulfillment } = req.body;
         const isPickup = isPickupRequest(fulfillment);
 
+        // Gift cards use the regular PayPal buttons (or Place order), never
+        // the one-tap saved PayPal button.
+        if (typeof req.body.giftCardCode === "string" && req.body.giftCardCode.trim()) {
+            return res.status(400).json({ error: "To use a gift card, please pay with the regular PayPal button below." });
+        }
+
         const addressErrors = isPickup ? [] : validateShippingAddress(customer);
 
         if (addressErrors.length > 0) {
@@ -2729,6 +3021,15 @@ require("./data/guestReviews")(app, { express, requireOwner, supabaseAdmin, crea
 require("./data/subscriptions")(app, { requireOwner, supabaseAdmin });
 registerPickupRoutes(app, { requireOwner });
 registerReceiptRoutes(app);
+giftCards.registerGiftCardRoutes(app, {
+    requireOwner,
+    getAuthContext,
+    getPayPalAccessToken,
+    PAYPAL_API_BASE,
+    PAYEE_EMAIL,
+    extractCaptureId,
+    refundCapture
+});
 registerDiscountRoutes(app, { requireOwner, supabaseAdmin, getAuthContext, priceCart, helpers: discountHelpers });
 
 const subscriptionBilling = createSubscriptionBilling({
@@ -2739,6 +3040,7 @@ const subscriptionBilling = createSubscriptionBilling({
 registerSubscriptionBillingRoutes(app, { requireLogin, supabaseAdmin, billing: subscriptionBilling });
 subscriptionBilling.startBackgroundSync();
 require("./data/signupAlerts").startSignupAlerts();
+giftCards.startGiftCardSender();
 
 app.listen(PORT, () => {
     console.log(`Corner Barr server running at http://localhost:${PORT}`);

@@ -12,6 +12,7 @@ const SITE_URL = "https://cornerbarr.com";
 const STATIC_PAGES = [
     { path: "/", priority: "1.0" },
     { path: "/shop.html", priority: "0.9" },
+    { path: "/giftcards.html", priority: "0.8" },
     { path: "/refund-policy.html", priority: "0.3" },
     { path: "/terms-of-service.html", priority: "0.3" },
     { path: "/privacy-policy.html", priority: "0.3" }

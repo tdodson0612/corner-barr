@@ -736,11 +736,50 @@ function renderShippingOptions() {
 }
 
 
+// The checkout numbers, in cents so they always add up.
+function checkoutAmounts() {
+
+    const c = value => Math.round(Number(value || 0) * 100);
+    const itemsCents = c(cartTotalAmount());
+    const discountCents = appliedDiscount ? Math.min(c(appliedDiscount.discountAmount), itemsCents) : 0;
+    const grandCents = Math.max(0, itemsCents - discountCents) + c(getShippingCost());
+    const giftCents = appliedGiftCard ? Math.max(0, Math.min(c(appliedGiftCard.balance), grandCents)) : 0;
+
+    return {
+        discount: discountCents / 100,
+        grandTotal: grandCents / 100,
+        giftCard: giftCents / 100,
+        due: (grandCents - giftCents) / 100
+    };
+
+}
+
 function updateCheckoutTotalDisplay() {
 
-    const discount = appliedDiscount ? Math.min(appliedDiscount.discountAmount, cartTotalAmount()) : 0;
+    const amounts = checkoutAmounts();
+    const discount = amounts.discount;
 
-    checkoutTotal.textContent = money(Math.max(0, cartTotalAmount() - discount) + getShippingCost());
+    checkoutTotal.textContent = money(amounts.due);
+
+    const totalLabel = document.getElementById("checkoutTotalLabel");
+
+    if (totalLabel) {
+        totalLabel.textContent = amounts.giftCard > 0 ? "Left to pay" : "Order total";
+    }
+
+    const giftRow = document.getElementById("checkoutGiftCardRow");
+
+    if (giftRow) {
+        if (amounts.giftCard > 0) {
+            giftRow.querySelector("[data-gift-label]").textContent = `Gift card (order total ${money(amounts.grandTotal)})`;
+            giftRow.querySelector("[data-gift-amount]").textContent = `-${money(amounts.giftCard)}`;
+            giftRow.classList.remove("hidden");
+        } else {
+            giftRow.classList.add("hidden");
+        }
+    }
+
+    updateGiftCardPaymentMode(amounts);
 
     const discountRow = document.getElementById("checkoutDiscountRow");
 
@@ -927,6 +966,293 @@ function dropDiscountAfterServerError(message) {
     appliedDiscount = null;
     renderAppliedDiscount();
     setDiscountMessage(message, true);
+}
+
+/* =========================================
+   GIFT CARDS AT CHECKOUT
+   The server checks the gift card and takes the money off it. The
+   browser only shows it. A gift card pays for items and shipping
+   (after any discount code). Whatever it doesn't cover is paid with
+   PayPal. If it covers everything, a "Place order" button replaces
+   the PayPal buttons.
+========================================= */
+
+let appliedGiftCard = null;   // { code, balance } from the server
+let giftCardCheckCounter = 0;
+
+function normalizeGiftCardInput(value) {
+    let raw = String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (raw.startsWith("GIFT")) raw = raw.slice(4);
+    return raw ? (raw.length === 8 ? `GIFT-${raw.slice(0, 4)}-${raw.slice(4)}` : `GIFT-${raw}`) : "";
+}
+
+function setGiftCardMessage(text, isError) {
+
+    const el = document.getElementById("giftCardMessage");
+
+    if (!el) {
+        return;
+    }
+
+    el.textContent = text || "";
+    el.classList.toggle("discount-message-error", Boolean(isError && text));
+
+}
+
+function renderAppliedGiftCard() {
+
+    const applied = document.getElementById("giftCardApplied");
+    const row = document.getElementById("giftCardRow");
+
+    if (!applied || !row) {
+        return;
+    }
+
+    if (appliedGiftCard) {
+        applied.innerHTML = `
+            <span><strong>${escapeHtml(appliedGiftCard.code)}</strong> · balance ${money(appliedGiftCard.balance)}</span>
+            <button type="button" class="discount-remove-button" id="removeGiftCardButton">Remove</button>
+        `;
+        applied.classList.remove("hidden");
+        row.classList.add("hidden");
+        document.getElementById("removeGiftCardButton").addEventListener("click", () => removeGiftCard());
+    } else {
+        applied.innerHTML = "";
+        applied.classList.add("hidden");
+        row.classList.remove("hidden");
+    }
+
+    updateCheckoutTotalDisplay();
+
+}
+
+async function checkGiftCard(code) {
+
+    const response = await fetch("/api/gift-cards/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+        throw new Error(data.error || "Could not check that gift card.");
+    }
+
+    return data;
+
+}
+
+async function applyGiftCard(rawCode) {
+
+    const code = normalizeGiftCardInput(rawCode);
+    const button = document.getElementById("applyGiftCardButton");
+
+    if (!code) {
+        setGiftCardMessage("Please type your gift card code.", true);
+        return false;
+    }
+
+    const myCheck = ++giftCardCheckCounter;
+
+    if (button) button.disabled = true;
+    setGiftCardMessage("Checking…", false);
+
+    try {
+
+        const card = await checkGiftCard(code);
+
+        if (myCheck !== giftCardCheckCounter) {
+            return false;
+        }
+
+        appliedGiftCard = card;
+        renderAppliedGiftCard();
+
+        const amounts = checkoutAmounts();
+        setGiftCardMessage(
+            amounts.due <= 0
+                ? `Gift card applied! It covers your whole order (${money(Math.max(0, card.balance - amounts.giftCard))} will be left on it).`
+                : `Gift card applied! ${money(amounts.giftCard)} comes off. Pay the rest (${money(amounts.due)}) with PayPal below.`,
+            false
+        );
+        return true;
+
+    } catch (err) {
+
+        if (myCheck === giftCardCheckCounter) {
+            setGiftCardMessage(err.message, true);
+        }
+
+        return false;
+
+    } finally {
+        if (button) button.disabled = false;
+    }
+
+}
+
+function removeGiftCard(message) {
+
+    giftCardCheckCounter++;
+    appliedGiftCard = null;
+
+    const input = document.getElementById("giftCardInput");
+    if (input) input.value = "";
+
+    setGiftCardMessage(message || "", Boolean(message));
+    renderAppliedGiftCard();
+
+}
+
+// Checkout re-opened, or the server said the balance changed: get the
+// latest balance (or drop the card with a message if it can't be used).
+async function refreshAppliedGiftCard() {
+
+    if (!appliedGiftCard) {
+        return;
+    }
+
+    const code = appliedGiftCard.code;
+    const myCheck = ++giftCardCheckCounter;
+
+    try {
+
+        const card = await checkGiftCard(code);
+
+        if (myCheck === giftCardCheckCounter) {
+            appliedGiftCard = card;
+            renderAppliedGiftCard();
+        }
+
+    } catch (err) {
+
+        if (myCheck === giftCardCheckCounter) {
+            removeGiftCard(`${code} was removed: ${err.message}`);
+        }
+
+    }
+
+}
+
+function isOrderConfirmed() {
+    return Boolean(orderConfirmation && orderConfirmation.style.display === "block");
+}
+
+// PayPal buttons, or the "Place order" button when the gift card pays for
+// everything. The one-tap saved PayPal button is hidden while a gift card
+// is applied.
+function updateGiftCardPaymentMode(amounts) {
+
+    const payContainer = document.getElementById("giftCardPayContainer");
+    const placeholderNote = document.querySelector("#checkoutModal .payment-placeholder, .payment-placeholder");
+
+    if (savedPaymentMethodsSection) {
+        savedPaymentMethodsSection.style.display = appliedGiftCard ? "none" : "";
+    }
+
+    if (isOrderConfirmed()) {
+        if (payContainer) payContainer.classList.add("hidden");
+        return;
+    }
+
+    const coversAll = Boolean(appliedGiftCard) && amounts.giftCard > 0 && amounts.due <= 0;
+
+    if (payContainer) payContainer.classList.toggle("hidden", !coversAll);
+    if (paypalButtonContainer) paypalButtonContainer.style.display = coversAll ? "none" : "";
+    if (saveWalletOption) saveWalletOption.style.display = coversAll ? "none" : "";
+    if (placeholderNote) placeholderNote.style.display = coversAll ? "none" : "";
+
+}
+
+function checkoutCustomerFromForm() {
+    return {
+        name: document.getElementById("customerName").value.trim(),
+        email: document.getElementById("customerEmail").value.trim(),
+        phone: document.getElementById("customerPhone").value.trim(),
+        notes: document.getElementById("customerNotes").value.trim(),
+        address1: document.getElementById("customerAddress1").value.trim(),
+        address2: document.getElementById("customerAddress2").value.trim(),
+        city: document.getElementById("customerCity").value.trim(),
+        state: document.getElementById("customerState").value.trim(),
+        zip: document.getElementById("customerZip").value.trim()
+    };
+}
+
+// "Place order" when the gift card covers everything.
+async function placeGiftCardOrder() {
+
+    clearCheckoutError();
+
+    if (!checkoutForm.reportValidity()) {
+        return;
+    }
+
+    const button = document.getElementById("placeGiftCardOrderButton");
+    const originalText = button.textContent;
+
+    button.disabled = true;
+    button.textContent = "Placing your order…";
+
+    try {
+
+        const customer = checkoutCustomerFromForm();
+        const shippingMethodId = isFreeShippingEligible() ? null : selectedShippingMethodId;
+        const discountCode = appliedDiscount ? appliedDiscount.code : null;
+
+        const response = await fetch("/api/orders/pay-with-gift-card", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders() },
+            body: JSON.stringify({
+                cart,
+                customer,
+                shippingMethodId,
+                discountCode,
+                giftCardCode: appliedGiftCard ? appliedGiftCard.code : null,
+                fulfillment: deliveryChoice
+            })
+        });
+
+        const details = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+
+            if (details.discountError) {
+                dropDiscountAfterServerError(`${details.error} The code was removed.`);
+                showCheckoutError(`${details.error} Nothing was taken off your gift card. The code was removed. Please try again.`);
+                return;
+            }
+
+            if (details.giftCardError) {
+                showCheckoutError(details.error || "Your gift card balance changed. Please check the total and try again.");
+                await refreshAppliedGiftCard();
+                return;
+            }
+
+            throw new Error(details.error || "Your order could not be placed.");
+
+        }
+
+        showOrderConfirmation(details);
+
+        cart = [];
+        saveCart();
+        renderCart();
+        removeDiscountCode();
+        removeGiftCard();
+
+        if (currentSession) {
+            loadMyOrders();
+        }
+
+    } catch (err) {
+        showCheckoutError(err.message || "Your order could not be placed. Please try again.");
+    } finally {
+        button.disabled = false;
+        button.textContent = originalText;
+    }
+
 }
 
 async function loadWelcomeOffer() {
@@ -1136,13 +1462,14 @@ function renderPayPalButtons() {
             const shippingMethodId = isFreeShippingEligible() ? null : selectedShippingMethodId;
             const saveWallet = currentSession ? saveWalletCheckbox.checked : false;
             const discountCode = appliedDiscount ? appliedDiscount.code : null;
+            const giftCardCode = appliedGiftCard ? appliedGiftCard.code : null;
 
             checkoutStartError = null;
 
             const response = await fetch("/api/orders", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", ...authHeaders() },
-                body: JSON.stringify({ cart, customer, shippingMethodId, saveWallet, discountCode, customerEmail: customer.email, fulfillment: deliveryChoice })
+                body: JSON.stringify({ cart, customer, shippingMethodId, saveWallet, discountCode, giftCardCode, customerEmail: customer.email, fulfillment: deliveryChoice })
             });
 
             const order = await response.json();
@@ -1153,6 +1480,13 @@ function renderPayPalButtons() {
                 if (order.discountError) {
                     dropDiscountAfterServerError(`${checkoutStartError} The code was removed. You can pay without it.`);
                     checkoutStartError = `${checkoutStartError} The code was removed. Please try again.`;
+                }
+                if (order.giftCardError) {
+                    removeGiftCard(`${checkoutStartError}`);
+                    checkoutStartError = `${checkoutStartError} The gift card was removed. Please try again.`;
+                }
+                if (order.giftCardCoversAll) {
+                    refreshAppliedGiftCard();
                 }
                 throw new Error(checkoutStartError);
             }
@@ -1178,11 +1512,12 @@ function renderPayPalButtons() {
             const shippingMethodId = isFreeShippingEligible() ? null : selectedShippingMethodId;
 
             const discountCode = appliedDiscount ? appliedDiscount.code : null;
+            const giftCardCode = appliedGiftCard ? appliedGiftCard.code : null;
 
             const response = await fetch(`/api/orders/${data.orderID}/capture`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", ...authHeaders() },
-                body: JSON.stringify({ cart, customer, shippingMethodId, discountCode, fulfillment: deliveryChoice })
+                body: JSON.stringify({ cart, customer, shippingMethodId, discountCode, giftCardCode, fulfillment: deliveryChoice })
             });
 
             const details = await response.json();
@@ -1193,6 +1528,10 @@ function renderPayPalButtons() {
                     dropDiscountAfterServerError(`${checkoutStartError} You haven't been charged. The code was removed.`);
                     checkoutStartError = `${checkoutStartError} You haven't been charged. The code was removed. Please try again.`;
                 }
+                if (giftCardCode) {
+                    // The balance may have changed: show the latest.
+                    refreshAppliedGiftCard();
+                }
                 throw new Error(checkoutStartError);
             }
 
@@ -1202,6 +1541,7 @@ function renderPayPalButtons() {
             saveCart();
             renderCart();
             removeDiscountCode();
+            removeGiftCard();
 
             if (currentSession) {
                 loadMyOrders();
@@ -1249,6 +1589,9 @@ function showOrderConfirmation(details) {
 
     checkoutFormFields.style.display = "none";
     paypalButtonContainer.style.display = "none";
+
+    const giftPay = document.getElementById("giftCardPayContainer");
+    if (giftPay) giftPay.classList.add("hidden");
     setCheckoutHeaderVisible(false);
 
     const payerName =
@@ -1259,10 +1602,15 @@ function showOrderConfirmation(details) {
     orderConfirmation.innerHTML = `
         <p class="eyebrow">ORDER CONFIRMED</p>
         <h2>Thank you${payerName ? `, ${escapeHtml(payerName)}` : ""}!</h2>
-        <p class="checkout-note">
-            Your order has been received. A confirmation was processed
-            through PayPal${details && details.id ? ` (reference ${escapeHtml(details.id)})` : ""}.
-        </p>
+        ${details && details.paidWithGiftCard
+            ? `<p class="checkout-note">
+                   Your order has been received and was paid with your gift card.
+                   ${Number.isFinite(Number(details.giftCardBalance)) ? `Gift card balance left: <strong>${money(Number(details.giftCardBalance))}</strong>.` : ""}
+               </p>`
+            : `<p class="checkout-note">
+                   Your order has been received. A confirmation was processed
+                   through PayPal${details && details.id ? ` (reference ${escapeHtml(details.id)})` : ""}.
+               </p>`}
         ${isPickupChosen()
             ? `<p class="checkout-note"><strong>Local pickup:</strong> we'll email you the pickup address and instructions when your order is ready.</p>`
             : ""}
@@ -1315,6 +1663,10 @@ async function openCheckout() {
 
         // Discount code box + welcome offer. Never blocks checkout.
         await setupCheckoutDiscount().catch(err => console.error("Discount setup failed:", err));
+
+        // Gift card (if one was applied before): latest balance.
+        await refreshAppliedGiftCard().catch(err => console.error("Gift card refresh failed:", err));
+        updateCheckoutTotalDisplay();
 
         if (currentSession) {
             saveWalletOption.classList.remove("hidden");
@@ -1378,6 +1730,11 @@ async function loadSavedMethodsForCheckout() {
 async function payWithSavedMethod(savedMethodId, button) {
 
     clearCheckoutError();
+
+    if (appliedGiftCard) {
+        showCheckoutError("To use a gift card, please pay with the regular PayPal button below.");
+        return;
+    }
 
     if (!checkoutForm.reportValidity()) {
         return;
@@ -1733,8 +2090,14 @@ function renderMyOrders(orders) {
             shipDateInfo += `<div class="order-card-shipping">Local pickup: the address and instructions are in your "ready for pickup" email.</div>`;
         }
 
-        const refundInfo = Number(order.refunded_amount) > 0
-            ? `<div class="order-card-shipping">Refunded: ${money(Number(order.refunded_amount))}</div>`
+        const totalRefunded = Number(order.refunded_amount || 0) + Number(order.gift_card_refunded || 0);
+
+        const refundInfo = totalRefunded > 0
+            ? `<div class="order-card-shipping">Refunded: ${money(totalRefunded)}</div>`
+            : "";
+
+        const giftInfo = Number(order.gift_card_amount || 0) > 0
+            ? `<div class="order-card-shipping">Paid with gift card: ${money(Number(order.gift_card_amount))}</div>`
             : "";
 
         return `
@@ -1746,6 +2109,7 @@ function renderMyOrders(orders) {
                 <div class="order-card-items">${itemsSummary}</div>
                 ${shipDateInfo}
                 ${shippingInfo}
+                ${giftInfo}
                 ${refundInfo}
                 <div class="order-card-total">${money(Number(order.subtotal) + Number(order.shipping_cost || 0))}</div>
                 ${order.receipt_url && /^https:\/\//.test(order.receipt_url)
@@ -2898,7 +3262,16 @@ function switchAdminTab(tab) {
     const showingReviews = tab === "reviews";
     const showingSubscriptions = tab === "subscriptions";
     const showingDiscounts = tab === "discounts";
-    const showingListings = !showingOrders && !showingShipping && !showingCategories && !showingReviews && !showingSubscriptions && !showingDiscounts;
+    const showingGiftCards = tab === "giftcards";
+    const showingListings = !showingOrders && !showingShipping && !showingCategories && !showingReviews && !showingSubscriptions && !showingDiscounts && !showingGiftCards;
+
+    const giftCardsTab = document.getElementById("adminTabGiftCards");
+    const giftCardsSection = document.getElementById("adminGiftCardsSection");
+
+    if (giftCardsTab && giftCardsSection) {
+        giftCardsTab.classList.toggle("active", showingGiftCards);
+        giftCardsSection.classList.toggle("hidden", !showingGiftCards);
+    }
 
     const discountsTab = document.getElementById("adminTabDiscounts");
     const discountsSection = document.getElementById("adminDiscountsSection");
@@ -2985,6 +3358,13 @@ function switchAdminTab(tab) {
         loadAdminDiscounts().catch(err => {
             console.error(err);
             showAdminError("Could not load discount codes.");
+        });
+    }
+
+    if (showingGiftCards) {
+        loadAdminGiftCards().catch(err => {
+            console.error(err);
+            showAdminError("Could not load gift cards.");
         });
     }
 
@@ -3085,6 +3465,9 @@ function renderAdminOrdersList(orders) {
                     ${Number(order.discount_amount || 0) > 0
                         ? `<div class="admin-order-meta">Discount code: ${escapeHtml(order.discount_code || "")} (saved them ${money(Number(order.discount_amount))})</div>`
                         : ""}
+                    ${Number(order.gift_card_amount || 0) > 0
+                        ? `<div class="admin-order-meta">Gift card ${escapeHtml(order.gift_card_code || "")} paid ${money(Number(order.gift_card_amount))}${(Number(order.subtotal) + Number(order.shipping_cost || 0)) - Number(order.gift_card_amount) > 0.004 ? ` · PayPal paid ${money(Number(order.subtotal) + Number(order.shipping_cost || 0) - Number(order.gift_card_amount))}` : " (no PayPal)"}</div>`
+                        : ""}
                     ${order.receipt_url && /^https:\/\//.test(order.receipt_url)
                         ? `<div class="admin-order-meta">Receipt ${escapeHtml(order.receipt_number || "")} · <a href="${escapeHtml(order.receipt_url)}" target="_blank" rel="noopener">View / print</a></div>`
                         : ""}
@@ -3135,8 +3518,11 @@ function renderAdminOrdersList(orders) {
             <div class="admin-order-refund">
                 <p class="checkout-note admin-refund-help-note">Refunding does not cancel this order or stop it from shipping. The two are completely independent.</p>
 
-                ${Number(order.refunded_amount) > 0
-                    ? `<div class="admin-order-refunded-note">Refunded so far: ${money(Number(order.refunded_amount))}</div>`
+                ${Number(order.refunded_amount || 0) + Number(order.gift_card_refunded || 0) > 0
+                    ? `<div class="admin-order-refunded-note">Refunded so far: ${money(Number(order.refunded_amount || 0) + Number(order.gift_card_refunded || 0))}${Number(order.gift_card_refunded || 0) > 0 ? ` (${money(Number(order.gift_card_refunded))} back onto their gift card)` : ""}</div>`
+                    : ""}
+                ${Number(order.gift_card_amount || 0) > 0
+                    ? `<p class="checkout-note admin-refund-help-note">Part of this order was paid with a gift card. Refunds go back to PayPal first, then the rest goes back onto their gift card.</p>`
                     : ""}
 
                 <div class="admin-order-refund-row">
@@ -3183,7 +3569,7 @@ function renderAdminOrdersList(orders) {
 function wireAdminOrderRefundControls(row, order) {
 
     const totalCharged = Number(order.subtotal) + Number(order.shipping_cost || 0);
-    const alreadyRefunded = Number(order.refunded_amount || 0);
+    const alreadyRefunded = Number(order.refunded_amount || 0) + Number(order.gift_card_refunded || 0);
     const remaining = Math.max(0, Math.round((totalCharged - alreadyRefunded) * 100) / 100);
 
     const amountInput = row.querySelector(".admin-refund-amount-input");
@@ -3203,13 +3589,13 @@ function wireAdminOrderRefundControls(row, order) {
     });
 
     row.querySelector(".admin-refund-submit").addEventListener("click", () => {
-        issueRefund(order.id, amountInput.value, row);
+        issueRefund(order.id, amountInput.value, row, order);
     });
 
 }
 
 
-async function issueRefund(orderId, amountValue, row) {
+async function issueRefund(orderId, amountValue, row, order) {
 
     clearAdminError();
 
@@ -3220,7 +3606,11 @@ async function issueRefund(orderId, amountValue, row) {
         return;
     }
 
-    if (!confirm(`Refund ${money(amount)} to this customer through PayPal? This cannot be undone.`)) {
+    const usedGiftCard = Boolean(order && Number(order.gift_card_amount || 0) > 0);
+
+    if (!confirm(usedGiftCard
+        ? `Refund ${money(amount)} to this customer? It goes back to PayPal first, and anything PayPal didn't pay goes back onto their gift card. This cannot be undone.`
+        : `Refund ${money(amount)} to this customer through PayPal? This cannot be undone.`)) {
         return;
     }
 
@@ -3596,6 +3986,25 @@ function wireSharedEventListeners() {
         });
     });
 
+    const applyGiftCardButton = document.getElementById("applyGiftCardButton");
+    const giftCardInput = document.getElementById("giftCardInput");
+
+    if (applyGiftCardButton && giftCardInput) {
+        applyGiftCardButton.addEventListener("click", () => applyGiftCard(giftCardInput.value));
+        giftCardInput.addEventListener("keydown", event => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                applyGiftCard(giftCardInput.value);
+            }
+        });
+    }
+
+    const placeGiftCardOrderButton = document.getElementById("placeGiftCardOrderButton");
+
+    if (placeGiftCardOrderButton) {
+        placeGiftCardOrderButton.addEventListener("click", placeGiftCardOrder);
+    }
+
     const applyDiscountButton = document.getElementById("applyDiscountButton");
     const discountCodeInput = document.getElementById("discountCodeInput");
 
@@ -3669,6 +4078,21 @@ function wireSharedEventListeners() {
     const adminPickupSaveButton = document.getElementById("adminPickupSaveButton");
     if (adminPickupSaveButton) {
         adminPickupSaveButton.addEventListener("click", saveAdminPickup);
+    }
+
+    const adminTabGiftCards = document.getElementById("adminTabGiftCards");
+    if (adminTabGiftCards) {
+        adminTabGiftCards.addEventListener("click", () => switchAdminTab("giftcards"));
+    }
+
+    const adminGiftSettingsSave = document.getElementById("adminGiftSettingsSave");
+    if (adminGiftSettingsSave) {
+        adminGiftSettingsSave.addEventListener("click", saveAdminGiftSettings);
+    }
+
+    const adminGiftSearch = document.getElementById("adminGiftSearch");
+    if (adminGiftSearch) {
+        adminGiftSearch.addEventListener("input", renderAdminGiftCards);
     }
 
     const adminTabDiscounts = document.getElementById("adminTabDiscounts");
@@ -5871,5 +6295,282 @@ function setupScrollReveal() {
             markNew();
         });
     }).observe(document.body, { childList: true, subtree: true });
+
+}
+
+
+/* =========================================
+   MANAGE SHOP > GIFT CARDS
+========================================= */
+
+let adminGiftCards = [];
+
+async function loadAdminGiftCards() {
+
+    const [settings, cards] = await Promise.all([
+        sendSubscriptionRequest("/api/admin/gift-card-settings", "GET"),
+        sendSubscriptionRequest("/api/admin/gift-cards", "GET")
+    ]);
+
+    const setValue = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.value = Number(value);
+    };
+
+    setValue("adminGiftMin", settings.min_amount);
+    setValue("adminGiftMax", settings.max_amount);
+    setValue("adminGiftPromoThreshold", settings.promo_threshold);
+    setValue("adminGiftPromoBonus", settings.promo_bonus);
+
+    const promoOn = document.getElementById("adminGiftPromoOn");
+    if (promoOn) promoOn.checked = Boolean(settings.promo_enabled);
+
+    const message = document.getElementById("adminGiftSettingsMessage");
+    if (message) message.textContent = "";
+
+    adminGiftCards = Array.isArray(cards) ? cards : [];
+    renderAdminGiftCards();
+
+}
+
+async function saveAdminGiftSettings() {
+
+    clearAdminError();
+
+    const button = document.getElementById("adminGiftSettingsSave");
+    const message = document.getElementById("adminGiftSettingsMessage");
+    const value = id => document.getElementById(id).value;
+
+    button.disabled = true;
+
+    try {
+
+        await sendSubscriptionRequest("/api/admin/gift-card-settings", "PUT", {
+            min_amount: value("adminGiftMin"),
+            max_amount: value("adminGiftMax"),
+            promo_enabled: document.getElementById("adminGiftPromoOn").checked,
+            promo_threshold: value("adminGiftPromoThreshold"),
+            promo_bonus: value("adminGiftPromoBonus")
+        });
+
+        if (message) message.textContent = "Saved!";
+
+    } catch (err) {
+        showAdminError(err.message);
+    } finally {
+        button.disabled = false;
+    }
+
+}
+
+function giftCardDateText(value) {
+    return value ? new Date(value).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric" }) : "";
+}
+
+function giftCardSendText(card) {
+
+    if (card.sent_at) {
+        return `Emailed ${giftCardDateText(card.sent_at)}`;
+    }
+
+    if (card.status !== "active") {
+        return "Not sent (card is off)";
+    }
+
+    if (card.send_on) {
+        const [y, m, d] = String(card.send_on).split("-").map(Number);
+        return `Scheduled: ${new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} (about 8am)`;
+    }
+
+    return "Sending…";
+
+}
+
+const GIFT_HISTORY_LABELS = {
+    purchase: "Bought",
+    bonus: "Bonus",
+    redeem: "Used on an order",
+    restore: "Put back (payment didn't go through)",
+    refund: "Refund put back on card",
+    cashout: "Cashed out",
+    adjust: "Adjusted"
+};
+
+function renderAdminGiftCards() {
+
+    const list = document.getElementById("adminGiftCardsList");
+    const summary = document.getElementById("adminGiftSummary");
+
+    if (!list) {
+        return;
+    }
+
+    const cents = value => Math.round(Number(value || 0) * 100);
+    const sold = adminGiftCards.reduce((sum, c) => sum + cents(c.amount_paid), 0);
+    const outstanding = adminGiftCards.filter(c => c.status === "active").reduce((sum, c) => sum + cents(c.balance), 0);
+
+    if (summary) {
+        summary.innerHTML = adminGiftCards.length
+            ? `<strong>${adminGiftCards.length}</strong> gift card${adminGiftCards.length === 1 ? "" : "s"} sold for <strong>${money(sold / 100)}</strong>. Still unspent on active cards: <strong>${money(outstanding / 100)}</strong>.`
+            : "";
+    }
+
+    const searchInput = document.getElementById("adminGiftSearch");
+    const query = searchInput ? searchInput.value.trim().toLowerCase() : "";
+    const queryCode = query.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+    const shown = adminGiftCards.filter(card => {
+        if (!query) return true;
+        const text = [card.buyer_name, card.buyer_email, card.recipient_name, card.recipient_email].join(" ").toLowerCase();
+        return text.includes(query) || (queryCode.length >= 3 && String(card.code).replace(/-/g, "").includes(queryCode));
+    });
+
+    list.innerHTML = "";
+
+    if (adminGiftCards.length === 0) {
+        list.innerHTML = `<p class="checkout-note">No gift cards sold yet.</p>`;
+        return;
+    }
+
+    if (shown.length === 0) {
+        list.innerHTML = `<p class="checkout-note">No gift cards match that search.</p>`;
+        return;
+    }
+
+    shown.forEach(card => {
+
+        const box = document.createElement("div");
+        box.className = "admin-gift-card-row";
+        box.style.cssText = "border:1px solid #e0d9cc; background:#fff; padding:14px; margin-bottom:12px;";
+
+        const balance = Number(card.balance);
+        const canCashOut = balance > 0 && balance < 5;
+        const isOff = card.status !== "active";
+
+        box.innerHTML = `
+            <h4 class="admin-discount-code">${escapeHtml(card.code)}${isOff ? " · OFF" : ""}</h4>
+            <p class="checkout-note">
+                Balance <strong>${money(balance)}</strong> of ${money(Number(card.initial_balance))}
+                (paid ${money(Number(card.amount_paid))}${Number(card.bonus_amount) > 0 ? ` + ${money(Number(card.bonus_amount))} bonus` : ""})
+            </p>
+            <p class="input-help">
+                Bought ${escapeHtml(giftCardDateText(card.created_at))} by ${escapeHtml(card.buyer_name || "")} (${escapeHtml(card.buyer_email || "")})<br>
+                ${card.send_to === "recipient"
+                    ? `For ${escapeHtml(card.recipient_name || "")} (${escapeHtml(card.recipient_email || "")})`
+                    : "For themselves"} · ${escapeHtml(giftCardSendText(card))}
+                ${card.message ? `<br>Message: "${escapeHtml(card.message)}"` : ""}
+            </p>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button type="button" class="admin-order-save" data-gc-resend>${card.sent_at ? "Resend email" : "Send now"}</button>
+                <button type="button" class="admin-order-save" data-gc-history>History</button>
+                ${canCashOut ? `<button type="button" class="admin-order-save" data-gc-cashout>Cash out ${money(balance)}</button>` : ""}
+                <button type="button" class="remove-item" data-gc-status>${isOff ? "Turn back on" : "Turn off (lost or stolen)"}</button>
+                ${card.receiptUrl && /^https:\/\//.test(card.receiptUrl)
+                    ? `<a class="admin-order-save" style="text-decoration:none;" href="${escapeHtml(card.receiptUrl)}" target="_blank" rel="noopener">Receipt</a>`
+                    : ""}
+            </div>
+            <div class="input-help hidden" data-gc-history-box style="margin-top:10px;"></div>
+        `;
+
+        box.querySelector("[data-gc-resend]").addEventListener("click", async event => {
+
+            const current = card.send_to === "recipient" ? card.recipient_email : card.buyer_email;
+            const answer = prompt(`Email the gift card to this address? Change it if it was typed wrong.`, current || "");
+
+            if (answer === null) {
+                return;
+            }
+
+            const button = event.currentTarget;
+            button.disabled = true;
+            clearAdminError();
+
+            try {
+                const result = await sendSubscriptionRequest(`/api/admin/gift-cards/${card.id}/resend`, "POST", {
+                    email: answer.trim() && answer.trim().toLowerCase() !== String(current || "").toLowerCase() ? answer.trim() : ""
+                });
+                alert(`Sent to ${result.sentTo || answer.trim()}.`);
+                await loadAdminGiftCards();
+            } catch (err) {
+                showAdminError(err.message);
+                button.disabled = false;
+            }
+
+        });
+
+        box.querySelector("[data-gc-history]").addEventListener("click", async () => {
+
+            const historyBox = box.querySelector("[data-gc-history-box]");
+
+            if (!historyBox.classList.contains("hidden")) {
+                historyBox.classList.add("hidden");
+                return;
+            }
+
+            historyBox.textContent = "Loading…";
+            historyBox.classList.remove("hidden");
+
+            try {
+                const rows = await sendSubscriptionRequest(`/api/admin/gift-cards/${card.id}/history`, "GET");
+                historyBox.innerHTML = rows.length
+                    ? rows.map(row => `
+                        <div>${escapeHtml(giftCardDateText(row.created_at))} · ${escapeHtml(GIFT_HISTORY_LABELS[row.kind] || row.kind)}:
+                        <strong>${Number(row.amount) < 0 ? "-" : "+"}${money(Math.abs(Number(row.amount)))}</strong>
+                        → balance ${money(Number(row.balance_after))}${row.note ? ` <span style="opacity:.75;">(${escapeHtml(row.note)})</span>` : ""}</div>`).join("")
+                    : "No history yet.";
+            } catch (err) {
+                historyBox.textContent = err.message;
+            }
+
+        });
+
+        const cashOutButton = box.querySelector("[data-gc-cashout]");
+
+        if (cashOutButton) {
+            cashOutButton.addEventListener("click", async () => {
+
+                if (!confirm(`Pay ${money(balance)} to the customer yourself (cash, Venmo, PayPal...), then tap OK to set this gift card to $0.00.`)) {
+                    return;
+                }
+
+                cashOutButton.disabled = true;
+                clearAdminError();
+
+                try {
+                    await sendSubscriptionRequest(`/api/admin/gift-cards/${card.id}/cashout`, "POST", {});
+                    await loadAdminGiftCards();
+                } catch (err) {
+                    showAdminError(err.message);
+                    cashOutButton.disabled = false;
+                }
+
+            });
+        }
+
+        box.querySelector("[data-gc-status]").addEventListener("click", async event => {
+
+            const turningOff = !isOff;
+
+            if (turningOff && !confirm("Turn this gift card off? Nobody will be able to use it until you turn it back on. Use this if it was lost or stolen.")) {
+                return;
+            }
+
+            const button = event.currentTarget;
+            button.disabled = true;
+            clearAdminError();
+
+            try {
+                await sendSubscriptionRequest(`/api/admin/gift-cards/${card.id}/status`, "POST", { status: turningOff ? "disabled" : "active" });
+                await loadAdminGiftCards();
+            } catch (err) {
+                showAdminError(err.message);
+                button.disabled = false;
+            }
+
+        });
+
+        list.appendChild(box);
+
+    });
 
 }
