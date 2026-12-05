@@ -21,7 +21,7 @@
 
 const crypto = require("crypto");
 const { supabaseAdmin } = require("./supabase");
-const { emailGiftCard, emailGiftCardPurchaseReceipt, emailOwnerGiftCardSold } = require("./email");
+const { emailGiftCard, emailGiftCardPurchaseReceipt, emailOwnerGiftCardSold, emailOwnerGiveawayCard } = require("./email");
 const { giftReceiptUrl, registerGiftReceiptRoute } = require("./receipts");
 
 const ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // no 0/O, 1/I
@@ -38,7 +38,7 @@ const DEFAULT_SETTINGS = {
     promo_bonus: 20
 };
 
-const CARD_COLUMNS = "id, code, amount_paid, bonus_amount, initial_balance, balance, status, buyer_name, buyer_email, buyer_user_id, send_to, recipient_name, recipient_email, message, send_on, sent_at, paypal_order_id, paypal_capture_id, created_at, updated_at";
+const CARD_COLUMNS = "id, code, source, giveaway_order_id, amount_paid, bonus_amount, initial_balance, balance, status, buyer_name, buyer_email, buyer_user_id, send_to, recipient_name, recipient_email, message, send_on, sent_at, paypal_order_id, paypal_capture_id, created_at, updated_at";
 
 // A customer-facing problem with a gift card. The message is safe to show.
 class GiftCardError extends Error {
@@ -462,6 +462,121 @@ async function sendDueGiftCards() {
 
 }
 
+/* =========================================
+   GIVEAWAY (update 34)
+   "The first 10 people who spend $50+ in one order (after discounts,
+   not counting shipping, signed in to an account) get a free $20 gift
+   card." Ashley's mother-in-law paid for these 10 cards by Venmo.
+========================================= */
+
+const GIVEAWAY_COLUMNS = "enabled, card_amount, min_spend, max_cards, message";
+
+async function getGiveaway() {
+
+    const { data, error } = await supabaseAdmin
+        .from("gift_card_giveaway")
+        .select(GIVEAWAY_COLUMNS)
+        .eq("id", 1)
+        .maybeSingle();
+
+    if (error || !data) {
+        if (error) console.error("Giveaway settings lookup failed:", error);
+        return null;
+    }
+
+    const { count, error: countError } = await supabaseAdmin
+        .from("gift_cards")
+        .select("id", { count: "exact", head: true })
+        .eq("source", "giveaway");
+
+    if (countError) {
+        console.error("Giveaway count failed:", countError);
+        return null;
+    }
+
+    const given = count || 0;
+    const max = Number(data.max_cards);
+
+    return {
+        enabled: Boolean(data.enabled),
+        card_amount: Number(data.card_amount),
+        min_spend: Number(data.min_spend),
+        max_cards: max,
+        message: data.message || "",
+        given,
+        remaining: Math.max(0, max - given)
+    };
+
+}
+
+/**
+ * Called after every website order is saved. If the order earns a
+ * giveaway card, makes it, emails it to the customer and tells Ashley.
+ * Never throws (an order must never fail because of the giveaway).
+ * Returns { amount } if a card was given, otherwise null.
+ */
+async function awardGiveawayIfEarned(order) {
+
+    try {
+
+        if (!order || !order.id || !order.user_id) {
+            return null; // must be signed in to an account
+        }
+
+        // What they paid for items after any discount (shipping not included).
+        const itemsPaid = centsToDollars(toCents(order.subtotal));
+
+        let cardId = null;
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+
+            const { data, error } = await supabaseAdmin.rpc("gift_card_giveaway_award", {
+                p_order_id: order.id,
+                p_user_id: order.user_id,
+                p_email: order.customer_email || "",
+                p_name: order.customer_name || "",
+                p_items_paid: itemsPaid,
+                p_code: generateGiftCode()
+            });
+
+            if (!error) {
+                cardId = data || null;
+                break;
+            }
+
+            // A code clash (very rare): try again with a new code.
+            if (error.code === "23505" && /code/i.test(rpcErrorText(error))) {
+                continue;
+            }
+
+            console.error("Giveaway award failed for order", order.id, error);
+            return null;
+
+        }
+
+        if (!cardId) {
+            return null; // not earned (too small, all given, already got one, or off)
+        }
+
+        await sendGiftCardIfUnsent(cardId);
+
+        const { data: card } = await supabaseAdmin.from("gift_cards").select(CARD_COLUMNS).eq("id", cardId).maybeSingle();
+        const giveaway = await getGiveaway();
+
+        if (card && giveaway) {
+            emailOwnerGiveawayCard(card, giveaway.given, giveaway.max_cards)
+                .catch(err => console.error("Giveaway owner email failed:", err));
+        }
+
+        return { amount: card ? Number(card.initial_balance) : null };
+
+    } catch (err) {
+        console.error("Giveaway check failed for order", order && order.id, err);
+        return null;
+    }
+
+}
+
 let senderStarted = false;
 
 function startGiftCardSender() {
@@ -799,7 +914,70 @@ function registerGiftCardRoutes(app, deps) {
 
     });
 
+    // Checkout: is there a giveaway running, and how many are left?
+    app.get("/api/gift-cards/giveaway", async (req, res) => {
+
+        const g = await getGiveaway();
+
+        if (!g || !g.enabled || g.remaining <= 0) {
+            return res.json({ active: false });
+        }
+
+        res.json({ active: true, amount: g.card_amount, minSpend: g.min_spend, remaining: g.remaining });
+
+    });
+
     /* ---------- Manage Shop > Gift Cards (owner only) ---------- */
+
+    app.get("/api/admin/gift-card-giveaway", requireOwner, async (req, res) => {
+
+        const g = await getGiveaway();
+
+        if (!g) {
+            return res.status(502).json({ error: "Could not load the giveaway." });
+        }
+
+        res.json(g);
+
+    });
+
+    app.put("/api/admin/gift-card-giveaway", requireOwner, async (req, res) => {
+
+        const b = req.body || {};
+        const amount = Number(b.card_amount);
+        const minSpend = Number(b.min_spend);
+        const maxCards = Number(b.max_cards);
+        const message = cleanText(b.message, 500);
+        const errors = [];
+
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 500) errors.push("Gift card amount must be $1 to $500.");
+        if (!Number.isFinite(minSpend) || minSpend <= 0) errors.push("The order amount must be more than $0.");
+        if (!Number.isInteger(maxCards) || maxCards < 0 || maxCards > 1000) errors.push("Number of cards must be a whole number from 0 to 1000.");
+
+        if (errors.length > 0) {
+            return res.status(400).json({ error: errors.join(" ") });
+        }
+
+        const { error } = await supabaseAdmin
+            .from("gift_card_giveaway")
+            .upsert({
+                id: 1,
+                enabled: Boolean(b.enabled),
+                card_amount: centsToDollars(toCents(amount)),
+                min_spend: centsToDollars(toCents(minSpend)),
+                max_cards: maxCards,
+                message,
+                updated_at: new Date().toISOString()
+            });
+
+        if (error) {
+            console.error("Giveaway save failed:", error);
+            return res.status(502).json({ error: "Could not save the giveaway." });
+        }
+
+        res.json(await getGiveaway());
+
+    });
 
     app.get("/api/admin/gift-card-settings", requireOwner, async (req, res) => {
         res.json(await getGiftCardSettings());
@@ -864,7 +1042,7 @@ function registerGiftCardRoutes(app, deps) {
             return res.status(502).json({ error: "Could not load gift cards." });
         }
 
-        res.json((data || []).map(card => ({ ...card, receiptUrl: giftReceiptUrl(card.id) })));
+        res.json((data || []).map(card => ({ ...card, receiptUrl: card.source === "giveaway" ? null : giftReceiptUrl(card.id) })));
 
     });
 
@@ -1011,6 +1189,8 @@ function registerGiftCardRoutes(app, deps) {
 }
 
 module.exports = {
+    awardGiveawayIfEarned,
+    getGiveaway,
     registerGiftCardRoutes,
     startGiftCardSender,
     resolveGiftCard,

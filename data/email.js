@@ -406,6 +406,23 @@ function giftCardBoxHtml(card) {
 // recipient, the buyer gets a copy (marked as a copy).
 async function emailGiftCard(card, { to }) {
 
+    // A free giveaway card (earned with a $50+ order).
+    if (card.source === "giveaway") {
+
+        const html = layout("A thank-you gift for you!", `
+            <p>Hi ${escapeHtml(card.buyer_name || "there")}, 🎁</p>
+            ${card.message ? `<p style="font-size:16px;">${escapeHtml(card.message).replace(/\r?\n/g, "<br>")}</p>` : ""}
+            ${giftCardBoxHtml({ ...card, message: "" })}
+        `);
+
+        return sendEmail({
+            to: card.buyer_email,
+            subject: `Thank you! Here's a ${money(card.initial_balance)} Corner Barr gift card`,
+            html
+        });
+
+    }
+
     if (to === "recipient") {
 
         const html = layout("You've received a gift card!", `
@@ -476,7 +493,27 @@ async function emailOwnerGiftCardSold(card) {
 
 }
 
+// Ashley: a giveaway card went out.
+async function emailOwnerGiveawayCard(card, givenCount, maxCards) {
+
+    const html = layout("Giveaway gift card sent", `
+        <p>A free <strong>${money(card.initial_balance)}</strong> gift card was emailed to
+           <strong>${escapeHtml(card.buyer_name || "")}</strong> (${escapeHtml(card.buyer_email || "")}) for their $50+ order.</p>
+        <p>That's <strong>${givenCount} of ${maxCards}</strong> given out.${givenCount >= maxCards ? " That was the last one, so the giveaway has ended." : ""}</p>
+        <p>Code: ${escapeHtml(card.code)}<br>
+           See them all in <strong>Manage Shop → Gift Cards</strong>.</p>
+    `);
+
+    await sendEmail({
+        to: OWNER_EMAIL,
+        subject: `Giveaway gift card ${givenCount} of ${maxCards} sent to ${card.buyer_name || card.buyer_email}`,
+        html
+    });
+
+}
+
 module.exports = {
+    emailOwnerGiveawayCard,
     emailOwnerNewOrder,
     emailCustomerOrderReceived,
     emailCustomerShipped,

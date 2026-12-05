@@ -302,6 +302,48 @@
                     in cash, pay them (cash, Venmo, PayPal...) and tap <strong>Cash out</strong> to set the card to $0.
                 </p>
 
+                <div class="admin-gift-settings hidden" id="adminGiveawayBox" style="border:1px solid #e0d9cc; background:#fff; padding:14px; margin-bottom:16px;">
+
+                    <h4 style="margin-top:0;">Giveaway</h4>
+                    <p class="checkout-note">
+                        Customers who spend this much in one order (items after discounts, not shipping) while
+                        <strong>signed in to an account</strong> get a free gift card by email, one per person,
+                        until they're all given out. You get an email each time.
+                    </p>
+                    <p class="checkout-note" id="adminGiveawayStatus"></p>
+
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="adminGiveawayOn">
+                            <span><strong>Giveaway on</strong> (shown at checkout)</span>
+                        </label>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminGiveawayMinSpend">Order must be at least ($)</label>
+                        <input id="adminGiveawayMinSpend" type="number" min="1" step="1">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminGiveawayAmount">Free gift card amount ($)</label>
+                        <input id="adminGiveawayAmount" type="number" min="1" step="1">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminGiveawayMax">How many to give out in total</label>
+                        <input id="adminGiveawayMax" type="number" min="0" step="1">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminGiveawayMessage">Message in the email</label>
+                        <textarea id="adminGiveawayMessage" maxlength="500" rows="3"></textarea>
+                    </div>
+
+                    <button type="button" class="primary-button" id="adminGiveawaySave">Save Giveaway</button>
+                    <p class="checkout-note" id="adminGiveawayMessageNote" aria-live="polite"></p>
+
+                </div>
+
                 <div class="admin-gift-settings" style="border:1px solid #e0d9cc; background:#fff; padding:14px; margin-bottom:16px;">
 
                     <h4 style="margin-top:0;">Settings</h4>

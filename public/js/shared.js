@@ -779,6 +779,7 @@ function updateCheckoutTotalDisplay() {
         }
     }
 
+    updateGiveawayBanner(amounts);
     updateGiftCardPaymentMode(amounts);
 
     const discountRow = document.getElementById("checkoutDiscountRow");
@@ -967,6 +968,76 @@ function dropDiscountAfterServerError(message) {
     renderAppliedDiscount();
     setDiscountMessage(message, true);
 }
+
+/* =========================================
+   GIVEAWAY BANNER AT CHECKOUT (update 34)
+   "Spend $50+ (items, after discounts) while signed in and get a free
+   $20 gift card." The server decides who gets one; this only explains it.
+========================================= */
+
+let checkoutGiveaway = null; // { active, amount, minSpend, remaining }
+
+async function loadCheckoutGiveaway() {
+
+    try {
+        const response = await fetch("/api/gift-cards/giveaway");
+        checkoutGiveaway = response.ok ? await response.json() : null;
+    } catch (err) {
+        checkoutGiveaway = null;
+    }
+
+    updateCheckoutTotalDisplay();
+
+}
+
+function updateGiveawayBanner(amounts) {
+
+    const banner = document.getElementById("checkoutGiveawayBanner");
+
+    if (!banner) {
+        return;
+    }
+
+    const g = checkoutGiveaway;
+
+    if (!g || !g.active || isOrderConfirmed()) {
+        banner.classList.add("hidden");
+        banner.innerHTML = "";
+        return;
+    }
+
+    const c = value => Math.round(Number(value || 0) * 100);
+    const itemsPaid = Math.max(0, c(cartTotalAmount()) - c(amounts.discount));
+    const short = c(g.minSpend) - itemsPaid;
+    const left = g.remaining === 1 ? "Only 1 left!" : `Only ${g.remaining} left!`;
+
+    let html;
+
+    if (!currentSession) {
+        html = `🎁 <strong>Spend ${money(g.minSpend)}+ and get a free ${money(g.amount)} gift card</strong> for your next order. ${left}
+            You need to be signed in to an account to get it.
+            <button type="button" class="discount-link-button" id="giveawayLoginButton">Log in or create an account</button>`;
+    } else if (short > 0) {
+        html = `🎁 Add <strong>${money(short / 100)}</strong> more to get a <strong>free ${money(g.amount)} gift card</strong> for your next order. ${left}
+            <span class="giveaway-fine-print">(Items after discounts; shipping doesn't count.)</span>`;
+    } else {
+        html = `🎁 <strong>You'll get a free ${money(g.amount)} gift card</strong> by email after you place this order! ${left}`;
+    }
+
+    banner.innerHTML = html;
+    banner.classList.remove("hidden");
+
+    const loginButton = document.getElementById("giveawayLoginButton");
+
+    if (loginButton) {
+        loginButton.addEventListener("click", () => {
+            closeCheckout();
+            openAccountModal();
+        });
+    }
+
+}
+
 
 /* =========================================
    GIFT CARDS AT CHECKOUT
@@ -1590,6 +1661,9 @@ function showOrderConfirmation(details) {
     checkoutFormFields.style.display = "none";
     paypalButtonContainer.style.display = "none";
 
+    const giveawayBanner = document.getElementById("checkoutGiveawayBanner");
+    if (giveawayBanner) giveawayBanner.classList.add("hidden");
+
     const giftPay = document.getElementById("giftCardPayContainer");
     if (giftPay) giftPay.classList.add("hidden");
     setCheckoutHeaderVisible(false);
@@ -1611,6 +1685,9 @@ function showOrderConfirmation(details) {
                    Your order has been received. A confirmation was processed
                    through PayPal${details && details.id ? ` (reference ${escapeHtml(details.id)})` : ""}.
                </p>`}
+        ${details && details.giveaway && Number(details.giveaway.amount) > 0
+            ? `<p class="checkout-note giveaway-earned">🎁 <strong>You earned a free ${money(Number(details.giveaway.amount))} gift card!</strong> We emailed it to you. Use it on your next order.</p>`
+            : ""}
         ${isPickupChosen()
             ? `<p class="checkout-note"><strong>Local pickup:</strong> we'll email you the pickup address and instructions when your order is ready.</p>`
             : ""}
@@ -1663,6 +1740,9 @@ async function openCheckout() {
 
         // Discount code box + welcome offer. Never blocks checkout.
         await setupCheckoutDiscount().catch(err => console.error("Discount setup failed:", err));
+
+        // Giveaway banner. Never blocks checkout.
+        await loadCheckoutGiveaway().catch(err => console.error("Giveaway load failed:", err));
 
         // Gift card (if one was applied before): latest balance.
         await refreshAppliedGiftCard().catch(err => console.error("Gift card refresh failed:", err));
@@ -4085,6 +4165,11 @@ function wireSharedEventListeners() {
         adminTabGiftCards.addEventListener("click", () => switchAdminTab("giftcards"));
     }
 
+    const adminGiveawaySave = document.getElementById("adminGiveawaySave");
+    if (adminGiveawaySave) {
+        adminGiveawaySave.addEventListener("click", saveAdminGiveaway);
+    }
+
     const adminGiftSettingsSave = document.getElementById("adminGiftSettingsSave");
     if (adminGiftSettingsSave) {
         adminGiftSettingsSave.addEventListener("click", saveAdminGiftSettings);
@@ -6307,10 +6392,13 @@ let adminGiftCards = [];
 
 async function loadAdminGiftCards() {
 
-    const [settings, cards] = await Promise.all([
+    const [settings, cards, giveaway] = await Promise.all([
         sendSubscriptionRequest("/api/admin/gift-card-settings", "GET"),
-        sendSubscriptionRequest("/api/admin/gift-cards", "GET")
+        sendSubscriptionRequest("/api/admin/gift-cards", "GET"),
+        sendSubscriptionRequest("/api/admin/gift-card-giveaway", "GET").catch(() => null)
     ]);
+
+    renderAdminGiveaway(giveaway);
 
     const setValue = (id, value) => {
         const el = document.getElementById(id);
@@ -6330,6 +6418,63 @@ async function loadAdminGiftCards() {
 
     adminGiftCards = Array.isArray(cards) ? cards : [];
     renderAdminGiftCards();
+
+}
+
+function renderAdminGiveaway(g) {
+
+    const box = document.getElementById("adminGiveawayBox");
+
+    if (!box) {
+        return;
+    }
+
+    if (!g) {
+        box.classList.add("hidden");
+        return;
+    }
+
+    box.classList.remove("hidden");
+
+    document.getElementById("adminGiveawayOn").checked = Boolean(g.enabled);
+    document.getElementById("adminGiveawayAmount").value = Number(g.card_amount);
+    document.getElementById("adminGiveawayMinSpend").value = Number(g.min_spend);
+    document.getElementById("adminGiveawayMax").value = Number(g.max_cards);
+    document.getElementById("adminGiveawayMessage").value = g.message || "";
+
+    const status = document.getElementById("adminGiveawayStatus");
+    const state = !g.enabled ? "Off." : g.remaining <= 0 ? "Finished: all cards given out." : "Running now.";
+    status.innerHTML = `<strong>${g.given} of ${g.max_cards}</strong> given out. ${state}`;
+
+    document.getElementById("adminGiveawayMessageNote").textContent = "";
+
+}
+
+async function saveAdminGiveaway() {
+
+    clearAdminError();
+
+    const button = document.getElementById("adminGiveawaySave");
+    button.disabled = true;
+
+    try {
+
+        const saved = await sendSubscriptionRequest("/api/admin/gift-card-giveaway", "PUT", {
+            enabled: document.getElementById("adminGiveawayOn").checked,
+            card_amount: document.getElementById("adminGiveawayAmount").value,
+            min_spend: document.getElementById("adminGiveawayMinSpend").value,
+            max_cards: Number(document.getElementById("adminGiveawayMax").value),
+            message: document.getElementById("adminGiveawayMessage").value
+        });
+
+        renderAdminGiveaway(saved);
+        document.getElementById("adminGiveawayMessageNote").textContent = "Saved!";
+
+    } catch (err) {
+        showAdminError(err.message);
+    } finally {
+        button.disabled = false;
+    }
 
 }
 
@@ -6388,7 +6533,7 @@ function giftCardSendText(card) {
 
 const GIFT_HISTORY_LABELS = {
     purchase: "Bought",
-    bonus: "Bonus",
+    bonus: "Bonus / giveaway",
     redeem: "Used on an order",
     restore: "Put back (payment didn't go through)",
     refund: "Refund put back on card",
@@ -6406,12 +6551,14 @@ function renderAdminGiftCards() {
     }
 
     const cents = value => Math.round(Number(value || 0) * 100);
-    const sold = adminGiftCards.reduce((sum, c) => sum + cents(c.amount_paid), 0);
+    const purchased = adminGiftCards.filter(c => c.source !== "giveaway");
+    const givenAway = adminGiftCards.length - purchased.length;
+    const sold = purchased.reduce((sum, c) => sum + cents(c.amount_paid), 0);
     const outstanding = adminGiftCards.filter(c => c.status === "active").reduce((sum, c) => sum + cents(c.balance), 0);
 
     if (summary) {
         summary.innerHTML = adminGiftCards.length
-            ? `<strong>${adminGiftCards.length}</strong> gift card${adminGiftCards.length === 1 ? "" : "s"} sold for <strong>${money(sold / 100)}</strong>. Still unspent on active cards: <strong>${money(outstanding / 100)}</strong>.`
+            ? `<strong>${purchased.length}</strong> gift card${purchased.length === 1 ? "" : "s"} sold for <strong>${money(sold / 100)}</strong>${givenAway ? `, plus <strong>${givenAway}</strong> giveaway card${givenAway === 1 ? "" : "s"}` : ""}. Still unspent on active cards: <strong>${money(outstanding / 100)}</strong>.`
             : "";
     }
 
@@ -6451,10 +6598,12 @@ function renderAdminGiftCards() {
             <h4 class="admin-discount-code">${escapeHtml(card.code)}${isOff ? " · OFF" : ""}</h4>
             <p class="checkout-note">
                 Balance <strong>${money(balance)}</strong> of ${money(Number(card.initial_balance))}
-                (paid ${money(Number(card.amount_paid))}${Number(card.bonus_amount) > 0 ? ` + ${money(Number(card.bonus_amount))} bonus` : ""})
+                ${card.source === "giveaway"
+                    ? "(free giveaway card)"
+                    : `(paid ${money(Number(card.amount_paid))}${Number(card.bonus_amount) > 0 ? ` + ${money(Number(card.bonus_amount))} bonus` : ""})`}
             </p>
             <p class="input-help">
-                Bought ${escapeHtml(giftCardDateText(card.created_at))} by ${escapeHtml(card.buyer_name || "")} (${escapeHtml(card.buyer_email || "")})<br>
+                ${card.source === "giveaway" ? "Given" : "Bought"} ${escapeHtml(giftCardDateText(card.created_at))} ${card.source === "giveaway" ? "to" : "by"} ${escapeHtml(card.buyer_name || "")} (${escapeHtml(card.buyer_email || "")})${card.source === "giveaway" ? " for a $50+ order" : ""}<br>
                 ${card.send_to === "recipient"
                     ? `For ${escapeHtml(card.recipient_name || "")} (${escapeHtml(card.recipient_email || "")})`
                     : "For themselves"} · ${escapeHtml(giftCardSendText(card))}

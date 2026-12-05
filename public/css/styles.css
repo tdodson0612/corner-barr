@@ -6105,3 +6105,41 @@ main:focus {
     font-family: inherit;
     font-size: 14px;
 }
+
+/* =========================================
+   UPDATE 34: GIVEAWAY BANNER
+========================================= */
+
+.giveaway-banner {
+    margin-top: 18px;
+    padding: 12px 14px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--forest);
+    color: var(--charcoal);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.giveaway-fine-print {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.giveaway-earned {
+    padding: 10px 12px;
+    border-left: 3px solid var(--forest);
+    background: rgba(38, 56, 45, 0.06);
+}
+
+#adminGiftCardsSection textarea {
+    width: 100%;
+    max-width: 420px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: #ffffff;
+    color: var(--charcoal);
+    font-family: inherit;
+    font-size: 14px;
+}

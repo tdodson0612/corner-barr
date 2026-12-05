@@ -1593,8 +1593,11 @@ app.post("/api/orders/:orderID/capture", async (req, res) => {
             await recordVaultResultIfPresent(auth.user.id, capture);
         }
 
+        // Giveaway: a free gift card for qualifying orders (never fails the order).
+        const giveaway = insertedOrder && insertedOrder.id ? await giftCards.awardGiveawayIfEarned(insertedOrder) : null;
+
         res.json(insertedOrder && insertedOrder.id
-            ? { ...capture, receiptUrl: receiptUrl(insertedOrder.id), receiptNumber: receiptNumber(insertedOrder.id) }
+            ? { ...capture, receiptUrl: receiptUrl(insertedOrder.id), receiptNumber: receiptNumber(insertedOrder.id), ...(giveaway ? { giveaway } : {}) }
             : capture);
     } catch (err) {
         console.error(err);
@@ -1735,13 +1738,16 @@ app.post("/api/orders/pay-with-gift-card", async (req, res) => {
         emailOwnerNewOrder(insertedOrder).catch(err => console.error("New order email failed:", err));
         emailCustomerOrderReceived(insertedOrder).catch(err => console.error("Order confirmation email failed:", err));
 
+        const giveaway = await giftCards.awardGiveawayIfEarned(insertedOrder);
+
         res.json({
             status: "COMPLETED",
             id: insertedOrder.id,
             paidWithGiftCard: true,
             giftCardBalance: Number(giftRedeem.balance),
             receiptUrl: receiptUrl(insertedOrder.id),
-            receiptNumber: receiptNumber(insertedOrder.id)
+            receiptNumber: receiptNumber(insertedOrder.id),
+            ...(giveaway ? { giveaway } : {})
         });
 
     } catch (err) {
@@ -2751,8 +2757,11 @@ app.post("/api/orders/pay-with-saved", requireLogin, async (req, res) => {
             recordPaypalFee(insertedOrder.id, insertedOrder.paypal_order_id).catch(err => console.error("Could not record PayPal fee:", err));
         }
 
+        // Giveaway: a free gift card for qualifying orders (never fails the order).
+        const giveaway = insertedOrder && insertedOrder.id ? await giftCards.awardGiveawayIfEarned(insertedOrder) : null;
+
         res.json(insertedOrder && insertedOrder.id
-            ? { ...capture, receiptUrl: receiptUrl(insertedOrder.id), receiptNumber: receiptNumber(insertedOrder.id) }
+            ? { ...capture, receiptUrl: receiptUrl(insertedOrder.id), receiptNumber: receiptNumber(insertedOrder.id), ...(giveaway ? { giveaway } : {}) }
             : capture);
 
     } catch (err) {
