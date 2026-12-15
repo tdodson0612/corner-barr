@@ -832,6 +832,7 @@ module.exports = {
     paypalAmount,
     orderMoneyColumns,
     normalizeCode,
+    describeOffer,
     validateCodeInput,
     discountCentsFor,
     DiscountError

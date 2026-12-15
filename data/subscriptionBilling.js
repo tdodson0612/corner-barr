@@ -27,7 +27,7 @@
 // background check every 6 hours.
 
 const { notifyOrderReceived, notifyOwnerOfNewOrder, createNotification } = require("./notifications");
-const { emailOwnerNewOrder, emailCustomerOrderReceived } = require("./email");
+const { emailOwnerNewOrder, emailCustomerOrderReceived, emailSubscriptionCancelled } = require("./email");
 
 const SITE_URL = process.env.SITE_URL || "https://cornerbarr.com";
 const SHOP_TIME_ZONE = "America/Los_Angeles";
@@ -528,6 +528,42 @@ function createSubscriptionBilling({ supabaseAdmin, getPayPalAccessToken, paypal
 
     }
 
+    /* ---------- Cancelling (Phase 3) ---------- */
+
+    // Cancels at PayPal (so no more charges), then marks it cancelled here.
+    // Boxes already paid for still ship. Safe to call twice.
+    async function cancelSubscription(sub, reason) {
+
+        if (sub.status === "cancelled" || sub.status === "expired") {
+            return sub;
+        }
+
+        if (sub.paypal_subscription_id) {
+
+            try {
+                await paypal("POST", `/v1/billing/subscriptions/${encodeURIComponent(sub.paypal_subscription_id)}/cancel`, {
+                    reason: String(reason || "Cancelled on cornerbarr.com").substring(0, 120)
+                });
+            } catch (err) {
+
+                // Maybe it's already cancelled at PayPal (for example from
+                // the customer's PayPal account). Check before giving up.
+                const refreshed = await refreshFromPayPal(sub).catch(() => null);
+
+                if (refreshed && (refreshed.remoteStatus === "CANCELLED" || refreshed.remoteStatus === "EXPIRED")) {
+                    return refreshed.sub;
+                }
+
+                throw new BillingError("PayPal couldn't cancel the subscription right now. Nothing changed. Please try again in a few minutes.", 502);
+
+            }
+
+        }
+
+        return setStatus(sub, "cancelled", { cancelled_at: new Date().toISOString() });
+
+    }
+
     /* ---------- Background check every 6 hours ---------- */
 
     async function syncAll() {
@@ -571,6 +607,8 @@ function createSubscriptionBilling({ supabaseAdmin, getPayPalAccessToken, paypal
     }
 
     return {
+        cancelSubscription,
+        notifyOwner,
         ensurePayPalPlan,
         recordPayment,
         syncPayments,
@@ -584,7 +622,52 @@ function createSubscriptionBilling({ supabaseAdmin, getPayPalAccessToken, paypal
 
 }
 
-function registerSubscriptionBillingRoutes(app, { requireLogin, supabaseAdmin, billing }) {
+// The next date PayPal will charge an active subscription ("YYYY-MM-DD"),
+// worked out from the first renewal date and how often it ships.
+function nextChargeDate(sub, now = new Date()) {
+
+    if (!sub.first_renewal_date || !(Number(sub.interval_months) > 0)) {
+        return null;
+    }
+
+    const t = shopToday(now);
+    const today = `${t.year}-${String(t.month).padStart(2, "0")}-${String(t.day).padStart(2, "0")}`;
+    let [y, m, d] = String(sub.first_renewal_date).split("-").map(Number);
+
+    for (let i = 0; i < 1200; i++) {
+        const date = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        if (date >= today) {
+            return date;
+        }
+        m += Number(sub.interval_months);
+        while (m > 12) { m -= 12; y += 1; }
+    }
+
+    return null;
+
+}
+
+// What customers and Ashley see about a subscription.
+function publicSubscription(sub, extra = {}) {
+    return {
+        id: sub.id,
+        plan_name: sub.plan_name,
+        option_label: sub.option_label,
+        interval_months: sub.interval_months,
+        charge_amount: sub.charge_amount,
+        status: sub.status,
+        next_charge_date: sub.status === "active" ? nextChargeDate(sub) : null,
+        created_at: sub.created_at,
+        activated_at: sub.activated_at,
+        cancelled_at: sub.cancelled_at,
+        ship_to: [sub.customer_name, sub.customer_address1, sub.customer_address2,
+                  `${sub.customer_city || ""}, ${sub.customer_state || ""} ${sub.customer_zip || ""}`.trim()]
+            .filter(Boolean).join(", "),
+        ...extra
+    };
+}
+
+function registerSubscriptionBillingRoutes(app, { requireLogin, requireOwner, supabaseAdmin, billing }) {
 
     async function loadPlan(planId) {
         if (!UUID_PATTERN.test(String(planId || ""))) {
@@ -608,6 +691,134 @@ function registerSubscriptionBillingRoutes(app, { requireLogin, supabaseAdmin, b
         }
         console.error(fallback, err);
         return res.status(500).json({ error: fallback });
+    }
+
+    /* ---------- Phase 3: seeing and cancelling subscriptions ---------- */
+
+    // The customer's own subscriptions (not ones they never finished signing up for).
+    app.get("/api/subscriptions/mine", requireLogin, async (req, res) => {
+
+        const { data, error } = await supabaseAdmin
+            .from("subscriptions")
+            .select("*")
+            .eq("user_id", req.auth.user.id)
+            .neq("status", "pending")
+            .order("created_at", { ascending: false });
+
+        if (error) {
+            console.error("Could not load customer's subscriptions:", error);
+            return res.status(502).json({ error: "Could not load your subscriptions." });
+        }
+
+        res.json((data || []).map(sub => publicSubscription(sub)));
+
+    });
+
+    async function cancelAndTell(sub, who) {
+
+        const updated = await billing.cancelSubscription(sub, who === "owner" ? "Cancelled by Corner Barr" : "Cancelled by the customer on cornerbarr.com");
+
+        if (sub.status !== "cancelled" && updated.status === "cancelled") {
+
+            const by = who === "owner" ? "You cancelled" : `${sub.customer_name || "A subscriber"} cancelled`;
+            await billing.notifyOwner("A subscription was cancelled", `${by} the ${sub.plan_name} subscription.`).catch(() => {});
+
+            emailSubscriptionCancelled(updated, { by: who })
+                .catch(err => console.error("Subscription cancel emails failed:", err));
+
+        }
+
+        return updated;
+
+    }
+
+    app.post("/api/subscriptions/:id/cancel", requireLogin, async (req, res) => {
+
+        try {
+
+            if (!UUID_PATTERN.test(String(req.params.id || ""))) {
+                return res.status(404).json({ error: "Subscription not found." });
+            }
+
+            const { data: sub } = await supabaseAdmin
+                .from("subscriptions")
+                .select("*")
+                .eq("id", req.params.id)
+                .eq("user_id", req.auth.user.id)
+                .maybeSingle();
+
+            if (!sub || sub.status === "pending") {
+                return res.status(404).json({ error: "Subscription not found." });
+            }
+
+            const updated = await cancelAndTell(sub, "customer");
+            res.json(publicSubscription(updated));
+
+        } catch (err) {
+            sendError(res, err, "Could not cancel the subscription. Please try again.");
+        }
+
+    });
+
+    // Manage Shop > Subscription Boxes > Subscribers
+    if (requireOwner) {
+
+        app.get("/api/admin/subscriptions", requireOwner, async (req, res) => {
+
+            const { data, error } = await supabaseAdmin
+                .from("subscriptions")
+                .select("*")
+                .neq("status", "pending")
+                .order("created_at", { ascending: false });
+
+            if (error) {
+                console.error("Could not load subscribers:", error);
+                return res.status(502).json({ error: "Could not load subscribers." });
+            }
+
+            const { data: orders } = await supabaseAdmin
+                .from("orders")
+                .select("subscription_id")
+                .not("subscription_id", "is", null);
+
+            const boxes = new Map();
+            (orders || []).forEach(o => boxes.set(o.subscription_id, (boxes.get(o.subscription_id) || 0) + 1));
+
+            res.json((data || []).map(sub => publicSubscription(sub, {
+                customer_name: sub.customer_name,
+                customer_email: sub.customer_email,
+                boxes_paid: boxes.get(sub.id) || 0
+            })));
+
+        });
+
+        app.post("/api/admin/subscriptions/:id/cancel", requireOwner, async (req, res) => {
+
+            try {
+
+                if (!UUID_PATTERN.test(String(req.params.id || ""))) {
+                    return res.status(404).json({ error: "Subscription not found." });
+                }
+
+                const { data: sub } = await supabaseAdmin
+                    .from("subscriptions")
+                    .select("*")
+                    .eq("id", req.params.id)
+                    .maybeSingle();
+
+                if (!sub || sub.status === "pending") {
+                    return res.status(404).json({ error: "Subscription not found." });
+                }
+
+                const updated = await cancelAndTell(sub, "owner");
+                res.json(publicSubscription(updated));
+
+            } catch (err) {
+                sendError(res, err, "Could not cancel the subscription. Please try again.");
+            }
+
+        });
+
     }
 
     // Boxes customers can sign up for: published, with a price and a photo.

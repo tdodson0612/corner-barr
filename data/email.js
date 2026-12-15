@@ -363,6 +363,77 @@ async function emailOwnerNewSignup({ email, firstName, lastName, createdAt, want
 
 }
 
+// A subscription was cancelled: tells the customer and Ashley.
+// by = "customer" or "owner".
+async function emailSubscriptionCancelled(sub, { by }) {
+
+    const what = `${escapeHtml(sub.plan_name || "subscription box")}${sub.option_label ? ` (${escapeHtml(sub.option_label)})` : ""}`;
+
+    if (sub.customer_email) {
+
+        const html = layout("Your subscription is cancelled", `
+            <p>Hi ${escapeHtml(String(sub.customer_name || "there").split(" ")[0])},</p>
+            <p>Your <strong>${what}</strong> subscription has been cancelled${by === "owner" ? " by Corner Barr" : ""}. You won't be charged again.</p>
+            <p>Any box you've already paid for will still ship. Thank you for being a subscriber! 💚</p>
+            <p style="color:#666;font-size:13px;">Didn't mean to cancel, or have a question? Just reply to this email.</p>
+        `);
+
+        await sendEmail({ to: sub.customer_email, subject: "Your Corner Barr subscription is cancelled", html });
+
+    }
+
+    const ownerHtml = layout("Subscription cancelled", `
+        <p>${by === "owner" ? "You cancelled" : `<strong>${escapeHtml(sub.customer_name || "A subscriber")}</strong> cancelled`} the <strong>${what}</strong> subscription${sub.customer_email ? ` (${escapeHtml(sub.customer_email)})` : ""}.</p>
+        <p>PayPal won't charge them again. Any box they already paid for still needs to ship (check Manage Shop → Orders).</p>
+    `);
+
+    await sendEmail({ to: OWNER_EMAIL, subject: `Subscription cancelled: ${sub.customer_name || sub.customer_email || "a subscriber"}`, html: ownerHtml });
+
+}
+
+// Ashley: someone typed their email in the signup box on the website.
+async function emailOwnerNewsletterSignup({ email, name }) {
+
+    const html = layout("New email signup", `
+        <p>Someone signed up for emails in the box at the bottom of cornerbarr.com.</p>
+        <p><strong>Email:</strong> ${escapeHtml(email)}<br>
+           <strong>Name:</strong> ${name ? escapeHtml(name) : "(not given)"}</p>
+        <p style="padding:12px;background:#e9f2ea;border-left:4px solid #26382d;"><strong>OK to add to Mailchimp.</strong> They asked for emails.</p>
+        <p>Everyone is also in <strong>Manage Shop → Customers</strong>, where you can download the list for Mailchimp.</p>
+    `);
+
+    await sendEmail({ to: OWNER_EMAIL, subject: `New email signup: ${email} (add to Mailchimp)`, html });
+
+}
+
+// The customer: welcome to Corner Barr (sent once, when their new account's
+// email is confirmed). welcome = { code, offer, minOrder } or null if
+// Ashley has no welcome code switched on.
+async function emailCustomerWelcome({ email, firstName, welcome }) {
+
+    const html = layout("Welcome to Corner Barr!", `
+        <p>Hi ${escapeHtml(firstName || "there")}, thanks for creating an account! 🎉</p>
+        <p>Corner Barr is a small, handmade gift shop in Central Point, Oregon: candles, soaps, home decor and more, all made with love.</p>
+        ${welcome
+            ? `<div style="border:2px dashed #2f4a36;padding:18px;margin:18px 0;text-align:center;background:#f3efe7;">
+                   <p style="margin:0 0 6px;">Here's <strong>${escapeHtml(welcome.offer)}</strong> your first order${Number(welcome.minOrder) > 0 ? ` of ${money(welcome.minOrder)} or more` : ""}:</p>
+                   <p style="margin:0;font:bold 24px/1.3 'Courier New',monospace;letter-spacing:3px;">${escapeHtml(welcome.code)}</p>
+                   <p style="margin:8px 0 0;color:#666;font-size:13px;">Type it in the Discount code box at checkout (log in first and we'll fill it in for you).</p>
+               </div>`
+            : ""}
+        <p>With your account you can see your orders and receipts, track shipping, and save a wishlist.</p>
+        <p><a href="${SITE_URL}/shop.html" style="background:#2f4a36;color:#fff;padding:10px 18px;text-decoration:none;display:inline-block;">Start shopping</a></p>
+        <p style="color:#666;font-size:13px;">Questions? Just reply to this email.</p>
+    `);
+
+    return sendEmail({
+        to: email,
+        subject: welcome ? `Welcome to Corner Barr! Here's ${welcome.offer} your first order` : "Welcome to Corner Barr!",
+        html
+    });
+
+}
+
 /* =========================================
    GIFT CARDS
 ========================================= */
@@ -513,6 +584,9 @@ async function emailOwnerGiveawayCard(card, givenCount, maxCards) {
 }
 
 module.exports = {
+    emailSubscriptionCancelled,
+    emailOwnerNewsletterSignup,
+    emailCustomerWelcome,
     emailOwnerGiveawayCard,
     emailOwnerNewOrder,
     emailCustomerOrderReceived,

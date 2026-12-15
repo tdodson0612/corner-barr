@@ -15,7 +15,8 @@
 //     emails about old accounts.
 
 const { supabaseAdmin } = require("./supabase");
-const { emailOwnerNewSignup } = require("./email");
+const { emailOwnerNewSignup, emailCustomerWelcome } = require("./email");
+const { describeOffer } = require("./discounts");
 
 const CHECK_EVERY_MS = 5 * 60 * 1000;
 const PER_PAGE = 200;
@@ -70,6 +71,37 @@ async function alreadyAlertedIds() {
     }
 
     return ids;
+
+}
+
+// Ashley's welcome code, if one is switched on and within its dates.
+async function activeWelcomeCode() {
+
+    const { data, error } = await supabaseAdmin
+        .from("discount_codes")
+        .select("code, discount_type, discount_value, min_order, starts_on, ends_on")
+        .eq("is_welcome", true)
+        .eq("is_active", true)
+        .limit(1);
+
+    if (error) {
+        console.error("Welcome email: code lookup failed (sending without a code):", error);
+        return null;
+    }
+
+    const row = data && data[0];
+
+    if (!row) {
+        return null;
+    }
+
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+    if ((row.starts_on && today < row.starts_on) || (row.ends_on && today > row.ends_on)) {
+        return null;
+    }
+
+    return { code: row.code, offer: describeOffer(row), minOrder: row.min_order };
 
 }
 
@@ -146,6 +178,18 @@ async function checkForNewSignups() {
                 createdAt: user.created_at,
                 wantsMarketing: wantsMarketing(user)
             });
+
+            // Welcome email to the customer (once; only new accounts reach here).
+            const welcome = await activeWelcomeCode();
+            const sent = await emailCustomerWelcome({ email: user.email, firstName: cleanName(meta.first_name), welcome });
+
+            if (sent) {
+                const { error: markError } = await supabaseAdmin
+                    .from("signup_alerts")
+                    .update({ welcome_sent_at: new Date().toISOString() })
+                    .eq("user_id", user.id);
+                if (markError) console.error("Welcome email sent but not recorded:", user.id, markError);
+            }
 
         }
 

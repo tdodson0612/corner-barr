@@ -32,6 +32,7 @@
                 <button type="button" class="admin-tab" id="adminTabSubscriptions">Subscriptions</button>
                 <button type="button" class="admin-tab" id="adminTabDiscounts">Discounts</button>
                 <button type="button" class="admin-tab" id="adminTabGiftCards">Gift Cards</button>
+                <button type="button" class="admin-tab" id="adminTabCustomers">Customers</button>
             </div>
 
             <div
@@ -235,6 +236,10 @@
 
                 <div id="adminSubscriptionsList"></div>
 
+                <h3>Subscribers</h3>
+                <p class="checkout-note">Everyone who has subscribed. Cancelling stops PayPal from charging them again. It doesn't refund anything (refund a box from Orders if needed).</p>
+                <div id="adminSubscribersList"></div>
+
                 <h3>Add a Subscription Box</h3>
 
                 <div class="form-group">
@@ -289,6 +294,35 @@
 
             </div>
 
+            <div class="admin-shipping-section hidden" id="adminCustomersSection">
+
+                <h3>Customers</h3>
+                <p class="checkout-note">
+                    Everyone with an account, plus everyone who signed up for emails in the box at the bottom of the website.
+                    <strong>Wants emails = YES</strong> means they asked for emails, so it's OK to add them to Mailchimp.
+                </p>
+
+                <button type="button" class="primary-button" id="adminCustomersDownload">Download "Wants emails" list for Mailchimp</button>
+                <p class="input-help">In Mailchimp: Audience → Add contacts → Import contacts → Upload a file, then pick this file.</p>
+
+                <p class="checkout-note" id="adminCustomersSummary"></p>
+
+                <div class="form-group">
+                    <label for="adminCustomersSearch">Find a customer</label>
+                    <input id="adminCustomersSearch" type="search" placeholder="Name or email" autocomplete="off">
+                </div>
+
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="adminCustomersOnlyEmails">
+                        <span>Only show people who want emails</span>
+                    </label>
+                </div>
+
+                <div id="adminCustomersList"></div>
+
+            </div>
+
             <div class="admin-shipping-section hidden" id="adminGiftCardsSection">
 
                 <h3>Gift Cards</h3>
@@ -301,6 +335,56 @@
                     Oregon law: gift cards never expire and have no fees. If someone asks for a balance <strong>under $5</strong>
                     in cash, pay them (cash, Venmo, PayPal...) and tap <strong>Cash out</strong> to set the card to $0.
                 </p>
+
+                <div class="admin-gift-settings" id="adminMakeGiftBox" style="border:1px solid #e0d9cc; background:#fff; padding:14px; margin-bottom:16px;">
+
+                    <h4 style="margin-top:0;">Make a gift card</h4>
+                    <p class="checkout-note">
+                        For gift cards paid in cash or Venmo, prizes, or gifts from you. It's free to make
+                        (no PayPal) and works at checkout right away.
+                    </p>
+
+                    <div class="form-group">
+                        <label for="adminMakeGiftAmount">Amount ($)</label>
+                        <input id="adminMakeGiftAmount" type="number" min="1" step="0.01" placeholder="25">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminMakeGiftName">Who it's for (name)</label>
+                        <input id="adminMakeGiftName" type="text" maxlength="100" placeholder="Their name">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminMakeGiftEmail">Their email (optional if you won't email it)</label>
+                        <input id="adminMakeGiftEmail" type="email" maxlength="200" placeholder="them@example.com">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminMakeGiftFrom">From</label>
+                        <input id="adminMakeGiftFrom" type="text" maxlength="100" value="Corner Barr">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminMakeGiftMessage">Message (optional)</label>
+                        <textarea id="adminMakeGiftMessage" maxlength="500" rows="2"></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adminMakeGiftNote">Note for you only (optional, like "Paid cash")</label>
+                        <input id="adminMakeGiftNote" type="text" maxlength="200">
+                    </div>
+
+                    <div class="form-group">
+                        <label class="checkbox-label"><input type="radio" name="adminMakeGiftWhen" value="now" checked> <span>Email it now</span></label>
+                        <label class="checkbox-label"><input type="radio" name="adminMakeGiftWhen" value="date"> <span>Email it on a day I pick (about 8am)</span></label>
+                        <label class="checkbox-label"><input type="radio" name="adminMakeGiftWhen" value="none"> <span>Don't email it (I'll give them the code myself)</span></label>
+                        <input id="adminMakeGiftDate" type="date" class="hidden" style="margin-top:8px;">
+                    </div>
+
+                    <button type="button" class="primary-button" id="adminMakeGiftButton">Make Gift Card</button>
+                    <p class="checkout-note" id="adminMakeGiftResult" aria-live="polite"></p>
+
+                </div>
 
                 <div class="admin-gift-settings hidden" id="adminGiveawayBox" style="border:1px solid #e0d9cc; background:#fff; padding:14px; margin-bottom:16px;">
 

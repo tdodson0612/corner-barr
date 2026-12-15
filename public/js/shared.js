@@ -903,6 +903,13 @@ async function applyDiscountCode(rawCode, { quiet } = {}) {
 
     } catch (err) {
 
+        // Not a discount code, but it looks like a gift card code
+        // (GIFT-XXXX-XXXX): use it in the Gift card box instead.
+        if (myCheck === discountCheckCounter && !quiet && looksLikeGiftCardCode(code)) {
+            await moveCodeToGiftCardBox(code);
+            return false;
+        }
+
         if (myCheck === discountCheckCounter && !quiet) {
             setDiscountMessage(err.message, true);
         }
@@ -912,6 +919,31 @@ async function applyDiscountCode(rawCode, { quiet } = {}) {
     } finally {
         if (button) button.disabled = false;
     }
+
+}
+
+function looksLikeGiftCardCode(code) {
+    return /^GIFT-?[A-Z0-9]{4}-?[A-Z0-9]{4}$/.test(String(code || "").toUpperCase().replace(/\s+/g, ""));
+}
+
+async function moveCodeToGiftCardBox(code) {
+
+    const discountInput = document.getElementById("discountCodeInput");
+    const giftInput = document.getElementById("giftCardInput");
+
+    if (discountInput) discountInput.value = "";
+    setDiscountMessage("That's a gift card code, so we put it in the Gift card box below.", false);
+
+    if (giftInput) giftInput.value = normalizeGiftCardInput(code);
+
+    const applied = await applyGiftCard(code);
+
+    const giftSection = document.getElementById("giftCardMessage");
+    if (giftSection && typeof giftSection.scrollIntoView === "function") {
+        giftSection.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    return applied;
 
 }
 
@@ -1998,6 +2030,7 @@ function showLoggedInView(email) {
     accountLoggedIn.classList.remove("hidden");
     accountEmailDisplay.textContent = `Logged in as ${email}`;
     loadMyOrders();
+    loadMySubscriptions();
     loadMyWishlist();
     loadMyPaymentMethods();
     renderSavePaypalButton();
@@ -3343,7 +3376,16 @@ function switchAdminTab(tab) {
     const showingSubscriptions = tab === "subscriptions";
     const showingDiscounts = tab === "discounts";
     const showingGiftCards = tab === "giftcards";
-    const showingListings = !showingOrders && !showingShipping && !showingCategories && !showingReviews && !showingSubscriptions && !showingDiscounts && !showingGiftCards;
+    const showingCustomers = tab === "customers";
+    const showingListings = !showingOrders && !showingShipping && !showingCategories && !showingReviews && !showingSubscriptions && !showingDiscounts && !showingGiftCards && !showingCustomers;
+
+    const customersTab = document.getElementById("adminTabCustomers");
+    const customersSection = document.getElementById("adminCustomersSection");
+
+    if (customersTab && customersSection) {
+        customersTab.classList.toggle("active", showingCustomers);
+        customersSection.classList.toggle("hidden", !showingCustomers);
+    }
 
     const giftCardsTab = document.getElementById("adminTabGiftCards");
     const giftCardsSection = document.getElementById("adminGiftCardsSection");
@@ -3438,6 +3480,13 @@ function switchAdminTab(tab) {
         loadAdminDiscounts().catch(err => {
             console.error(err);
             showAdminError("Could not load discount codes.");
+        });
+    }
+
+    if (showingCustomers) {
+        loadAdminCustomers().catch(err => {
+            console.error(err);
+            showAdminError("Could not load customers.");
         });
     }
 
@@ -4160,9 +4209,35 @@ function wireSharedEventListeners() {
         adminPickupSaveButton.addEventListener("click", saveAdminPickup);
     }
 
+    const adminTabCustomers = document.getElementById("adminTabCustomers");
+    if (adminTabCustomers) {
+        adminTabCustomers.addEventListener("click", () => switchAdminTab("customers"));
+    }
+
+    ["adminCustomersSearch", "adminCustomersOnlyEmails"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(el.type === "checkbox" ? "change" : "input", renderAdminCustomers);
+    });
+
+    const adminCustomersDownload = document.getElementById("adminCustomersDownload");
+    if (adminCustomersDownload) {
+        adminCustomersDownload.addEventListener("click", downloadMailchimpList);
+    }
+
     const adminTabGiftCards = document.getElementById("adminTabGiftCards");
     if (adminTabGiftCards) {
         adminTabGiftCards.addEventListener("click", () => switchAdminTab("giftcards"));
+    }
+
+    const adminMakeGiftButton = document.getElementById("adminMakeGiftButton");
+    if (adminMakeGiftButton) {
+        adminMakeGiftButton.addEventListener("click", makeAdminGiftCard);
+        document.querySelectorAll('input[name="adminMakeGiftWhen"]').forEach(input => {
+            input.addEventListener("change", () => {
+                const picked = document.querySelector('input[name="adminMakeGiftWhen"]:checked');
+                document.getElementById("adminMakeGiftDate").classList.toggle("hidden", !picked || picked.value !== "date");
+            });
+        });
     }
 
     const adminGiveawaySave = document.getElementById("adminGiveawaySave");
@@ -4765,6 +4840,8 @@ async function initShared() {
     initSupabaseAuth().catch(err => console.error("Could not initialize accounts:", err));
 
     fillFooterShopLinks().catch(err => console.error("Could not load footer categories:", err));
+
+    setupNewsletterSignup();
 
     const currentYearEl = document.getElementById("currentYear");
     if (currentYearEl) {
@@ -5410,6 +5487,12 @@ async function loadAdminSubscriptions() {
 
     const plans = await sendSubscriptionRequest("/api/admin/subscription-plans", "GET");
     renderAdminSubscriptions(plans);
+
+    loadAdminSubscribers().catch(err => {
+        console.error(err);
+        const list = document.getElementById("adminSubscribersList");
+        if (list) list.innerHTML = `<p class="checkout-note">Could not load subscribers.</p>`;
+    });
 
 }
 
@@ -6450,6 +6533,66 @@ function renderAdminGiveaway(g) {
 
 }
 
+async function makeAdminGiftCard() {
+
+    clearAdminError();
+
+    const button = document.getElementById("adminMakeGiftButton");
+    const result = document.getElementById("adminMakeGiftResult");
+    const value = id => document.getElementById(id).value.trim();
+    const picked = document.querySelector('input[name="adminMakeGiftWhen"]:checked');
+    const sendWhen = picked ? picked.value : "now";
+
+    const amount = Number(value("adminMakeGiftAmount"));
+
+    if (!(amount > 0)) {
+        showAdminError("Please type the gift card amount.");
+        return;
+    }
+
+    const who = value("adminMakeGiftName") || value("adminMakeGiftEmail") || "this person";
+    const how = sendWhen === "now" ? "and email it now" : sendWhen === "date" ? `and email it on ${value("adminMakeGiftDate") || "the day you picked"}` : "without emailing it";
+
+    if (!confirm(`Make a free ${money(amount)} gift card for ${who} ${how}?`)) {
+        return;
+    }
+
+    button.disabled = true;
+    result.textContent = "";
+
+    try {
+
+        const card = await sendSubscriptionRequest("/api/admin/gift-cards", "POST", {
+            amount,
+            recipientName: value("adminMakeGiftName"),
+            recipientEmail: value("adminMakeGiftEmail"),
+            fromName: value("adminMakeGiftFrom"),
+            message: value("adminMakeGiftMessage"),
+            note: value("adminMakeGiftNote"),
+            sendWhen,
+            sendOn: value("adminMakeGiftDate")
+        });
+
+        result.innerHTML = `Made! Code: <strong>${escapeHtml(card.code)}</strong> (${money(Number(card.initial_balance))}). ${
+            sendWhen === "now"
+                ? (card.emailed ? "It was emailed to them." : "The email didn't go through yet. It will try again in a few minutes, or tap Send now on the card below.")
+                : sendWhen === "date" ? "It will be emailed on the day you picked." : "Give them this code yourself."}`;
+
+        ["adminMakeGiftAmount", "adminMakeGiftName", "adminMakeGiftEmail", "adminMakeGiftMessage", "adminMakeGiftNote", "adminMakeGiftDate"].forEach(id => {
+            document.getElementById(id).value = "";
+        });
+
+        await loadAdminGiftCards();
+        document.getElementById("adminMakeGiftResult").innerHTML = result.innerHTML;
+
+    } catch (err) {
+        showAdminError(err.message);
+    } finally {
+        button.disabled = false;
+    }
+
+}
+
 async function saveAdminGiveaway() {
 
     clearAdminError();
@@ -6522,6 +6665,10 @@ function giftCardSendText(card) {
         return "Not sent (card is off)";
     }
 
+    if (card.send_on && String(card.send_on) >= "2099-01-01") {
+        return "Not emailed (you're giving the code yourself)";
+    }
+
     if (card.send_on) {
         const [y, m, d] = String(card.send_on).split("-").map(Number);
         return `Scheduled: ${new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} (about 8am)`;
@@ -6538,7 +6685,7 @@ const GIFT_HISTORY_LABELS = {
     restore: "Put back (payment didn't go through)",
     refund: "Refund put back on card",
     cashout: "Cashed out",
-    adjust: "Adjusted"
+    adjust: "Made by hand / adjusted"
 };
 
 function renderAdminGiftCards() {
@@ -6551,14 +6698,14 @@ function renderAdminGiftCards() {
     }
 
     const cents = value => Math.round(Number(value || 0) * 100);
-    const purchased = adminGiftCards.filter(c => c.source !== "giveaway");
+    const purchased = adminGiftCards.filter(c => !c.source || c.source === "purchase");
     const givenAway = adminGiftCards.length - purchased.length;
     const sold = purchased.reduce((sum, c) => sum + cents(c.amount_paid), 0);
     const outstanding = adminGiftCards.filter(c => c.status === "active").reduce((sum, c) => sum + cents(c.balance), 0);
 
     if (summary) {
         summary.innerHTML = adminGiftCards.length
-            ? `<strong>${purchased.length}</strong> gift card${purchased.length === 1 ? "" : "s"} sold for <strong>${money(sold / 100)}</strong>${givenAway ? `, plus <strong>${givenAway}</strong> giveaway card${givenAway === 1 ? "" : "s"}` : ""}. Still unspent on active cards: <strong>${money(outstanding / 100)}</strong>.`
+            ? `<strong>${purchased.length}</strong> gift card${purchased.length === 1 ? "" : "s"} sold for <strong>${money(sold / 100)}</strong>${givenAway ? `, plus <strong>${givenAway}</strong> free card${givenAway === 1 ? "" : "s"} (giveaway or made by hand)` : ""}. Still unspent on active cards: <strong>${money(outstanding / 100)}</strong>.`
             : "";
     }
 
@@ -6600,10 +6747,14 @@ function renderAdminGiftCards() {
                 Balance <strong>${money(balance)}</strong> of ${money(Number(card.initial_balance))}
                 ${card.source === "giveaway"
                     ? "(free giveaway card)"
-                    : `(paid ${money(Number(card.amount_paid))}${Number(card.bonus_amount) > 0 ? ` + ${money(Number(card.bonus_amount))} bonus` : ""})`}
+                    : card.source === "manual" ? "(made by hand, free)" : `(paid ${money(Number(card.amount_paid))}${Number(card.bonus_amount) > 0 ? ` + ${money(Number(card.bonus_amount))} bonus` : ""})`}
             </p>
             <p class="input-help">
-                ${card.source === "giveaway" ? "Given" : "Bought"} ${escapeHtml(giftCardDateText(card.created_at))} ${card.source === "giveaway" ? "to" : "by"} ${escapeHtml(card.buyer_name || "")} (${escapeHtml(card.buyer_email || "")})${card.source === "giveaway" ? " for a $50+ order" : ""}<br>
+                ${card.source === "giveaway"
+                    ? `Given ${escapeHtml(giftCardDateText(card.created_at))} to ${escapeHtml(card.buyer_name || "")} (${escapeHtml(card.buyer_email || "")}) for a $50+ order`
+                    : card.source === "manual"
+                        ? `Made ${escapeHtml(giftCardDateText(card.created_at))} · from ${escapeHtml(card.buyer_name || "")}`
+                        : `Bought ${escapeHtml(giftCardDateText(card.created_at))} by ${escapeHtml(card.buyer_name || "")} (${escapeHtml(card.buyer_email || "")})`}<br>
                 ${card.send_to === "recipient"
                     ? `For ${escapeHtml(card.recipient_name || "")} (${escapeHtml(card.recipient_email || "")})`
                     : "For themselves"} · ${escapeHtml(giftCardSendText(card))}
@@ -6719,6 +6870,332 @@ function renderAdminGiftCards() {
         });
 
         list.appendChild(box);
+
+    });
+
+}
+
+
+/* =========================================
+   EMAIL SIGNUP BOX (footer, update 35)
+========================================= */
+
+function setupNewsletterSignup() {
+
+    const form = document.getElementById("newsletterForm");
+
+    if (!form || form.dataset.ready) {
+        return;
+    }
+
+    form.dataset.ready = "1";
+
+    form.addEventListener("submit", async event => {
+
+        event.preventDefault();
+
+        const message = document.getElementById("newsletterMessage");
+        const button = document.getElementById("newsletterButton");
+        const email = document.getElementById("newsletterEmail").value.trim();
+
+        message.classList.remove("footer-signup-error");
+
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            message.textContent = "Please type a valid email address.";
+            message.classList.add("footer-signup-error");
+            return;
+        }
+
+        button.disabled = true;
+        message.textContent = "Signing you up…";
+
+        try {
+
+            const response = await fetch("/api/newsletter", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    email,
+                    name: document.getElementById("newsletterName").value.trim(),
+                    website: document.getElementById("newsletterWebsite").value
+                })
+            });
+
+            const data = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                throw new Error(data.error || "Something went wrong. Please try again.");
+            }
+
+            form.reset();
+            message.textContent = "You're on the list! Thank you. 💚";
+
+        } catch (err) {
+            message.textContent = err.message;
+            message.classList.add("footer-signup-error");
+        } finally {
+            button.disabled = false;
+        }
+
+    });
+
+}
+
+
+/* =========================================
+   MANAGE SHOP > CUSTOMERS (update 35)
+========================================= */
+
+let adminCustomers = [];
+
+async function loadAdminCustomers() {
+
+    const list = document.getElementById("adminCustomersList");
+    if (list) list.innerHTML = `<p class="checkout-note">Loading…</p>`;
+
+    const people = await sendSubscriptionRequest("/api/admin/customers", "GET");
+    adminCustomers = Array.isArray(people) ? people : [];
+    renderAdminCustomers();
+
+}
+
+function customerDate(value) {
+    return value ? new Date(value).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric" }) : "";
+}
+
+function renderAdminCustomers() {
+
+    const list = document.getElementById("adminCustomersList");
+    const summary = document.getElementById("adminCustomersSummary");
+
+    if (!list) {
+        return;
+    }
+
+    const wants = adminCustomers.filter(p => p.wantsEmails).length;
+    const accounts = adminCustomers.filter(p => p.hasAccount).length;
+
+    if (summary) {
+        summary.innerHTML = `<strong>${adminCustomers.length}</strong> people: <strong>${accounts}</strong> with accounts, <strong>${adminCustomers.length - accounts}</strong> from the email signup box. <strong>${wants}</strong> want emails.`;
+    }
+
+    const query = (document.getElementById("adminCustomersSearch")?.value || "").trim().toLowerCase();
+    const onlyWants = Boolean(document.getElementById("adminCustomersOnlyEmails")?.checked);
+
+    const shown = adminCustomers.filter(p => {
+        if (onlyWants && !p.wantsEmails) return false;
+        if (!query) return true;
+        return `${p.firstName} ${p.lastName} ${p.email}`.toLowerCase().includes(query);
+    });
+
+    if (adminCustomers.length === 0) {
+        list.innerHTML = `<p class="checkout-note">No customers yet.</p>`;
+        return;
+    }
+
+    if (shown.length === 0) {
+        list.innerHTML = `<p class="checkout-note">No customers match.</p>`;
+        return;
+    }
+
+    list.innerHTML = shown.map(p => {
+        const name = [p.firstName, p.lastName].filter(Boolean).join(" ");
+        return `
+            <div class="admin-customer-row">
+                <div><strong>${escapeHtml(name || "(no name)")}</strong> · ${escapeHtml(p.email)}</div>
+                <div class="input-help">
+                    ${p.hasAccount ? `Account since ${escapeHtml(customerDate(p.joined))}${p.emailConfirmed ? "" : " (email not confirmed yet)"}` : `Email signup ${escapeHtml(customerDate(p.joined))} (no account)`}
+                    · Wants emails: <strong>${p.wantsEmails ? "YES" : "no"}</strong>
+                    · ${p.orders} order${p.orders === 1 ? "" : "s"}${p.orders ? `, ${money(Number(p.spent))} spent, last ${escapeHtml(customerDate(p.lastOrder))}` : ""}
+                </div>
+            </div>`;
+    }).join("");
+
+}
+
+// A CSV Mailchimp can import: only people who asked for emails.
+function downloadMailchimpList() {
+
+    const rows = adminCustomers.filter(p => p.wantsEmails);
+
+    if (rows.length === 0) {
+        showAdminError("Nobody on the list wants emails yet.");
+        return;
+    }
+
+    const cell = value => {
+        let text = String(value || "");
+        // Stop spreadsheet programs from treating a value as a formula.
+        if (/^[=+\-@]/.test(text)) text = "'" + text;
+        return `"${text.replace(/"/g, '""')}"`;
+    };
+
+    const csv = ["Email Address,First Name,Last Name"]
+        .concat(rows.map(p => [p.email, p.firstName, p.lastName].map(cell).join(",")))
+        .join("\r\n");
+
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `corner-barr-email-list-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+        URL.revokeObjectURL(link.href);
+        link.remove();
+    }, 1000);
+
+}
+
+
+/* =========================================
+   SUBSCRIPTIONS PHASE 3: SEE AND CANCEL (update 35)
+========================================= */
+
+const SUBSCRIPTION_STATUS_TEXT = {
+    active: "Active",
+    paused: "Paused",
+    payment_failed: "Payment problem: PayPal couldn't charge your card",
+    cancelled: "Cancelled",
+    expired: "Ended"
+};
+
+function subscriptionDateText(ymdOrIso) {
+    if (!ymdOrIso) return "";
+    const text = String(ymdOrIso);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        const [y, m, d] = text.split("-").map(Number);
+        return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+    }
+    return new Date(text).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "long", day: "numeric", year: "numeric" });
+}
+
+function subscriptionCardHtml(sub, { owner } = {}) {
+
+    const every = Number(sub.interval_months) === 1 ? "every month" : `every ${sub.interval_months} months`;
+    const canCancel = sub.status === "active" || sub.status === "payment_failed" || sub.status === "paused";
+
+    return `
+        <div class="order-card subscription-card" data-sub-id="${escapeHtml(sub.id)}">
+            <div class="order-card-top">
+                <strong>${escapeHtml(sub.plan_name)}${sub.option_label ? ` (${escapeHtml(sub.option_label)})` : ""}</strong>
+            </div>
+            ${owner ? `<div class="order-card-shipping">${escapeHtml(sub.customer_name || "")} · ${escapeHtml(sub.customer_email || "")}</div>` : ""}
+            <div class="order-card-shipping">${money(Number(sub.charge_amount))} ${every} · <strong>${escapeHtml(SUBSCRIPTION_STATUS_TEXT[sub.status] || sub.status)}</strong></div>
+            ${sub.next_charge_date ? `<div class="order-card-shipping">Next charge: ${escapeHtml(subscriptionDateText(sub.next_charge_date))}</div>` : ""}
+            ${sub.status === "cancelled" && sub.cancelled_at ? `<div class="order-card-shipping">Cancelled ${escapeHtml(subscriptionDateText(sub.cancelled_at))}</div>` : ""}
+            ${owner ? `<div class="order-card-shipping">Boxes paid so far: ${Number(sub.boxes_paid || 0)} · Since ${escapeHtml(subscriptionDateText(sub.activated_at || sub.created_at))}</div>` : ""}
+            <div class="order-card-shipping">Ships to: ${escapeHtml(sub.ship_to || "")}</div>
+            ${canCancel ? `<button type="button" class="remove-item" data-cancel-sub>Cancel subscription</button>` : ""}
+        </div>`;
+
+}
+
+async function loadMySubscriptions() {
+
+    const block = document.getElementById("mySubscriptionsBlock");
+    const list = document.getElementById("mySubscriptionsList");
+
+    if (!currentSession || !block || !list) {
+        return;
+    }
+
+    try {
+
+        const response = await fetch("/api/subscriptions/mine", { headers: authHeaders() });
+        const subs = await response.json();
+
+        if (!response.ok) {
+            throw new Error(subs.error || "Could not load your subscriptions.");
+        }
+
+        // Only show this section to people who have subscribed.
+        if (!Array.isArray(subs) || subs.length === 0) {
+            block.classList.add("hidden");
+            list.innerHTML = "";
+            return;
+        }
+
+        block.classList.remove("hidden");
+        list.innerHTML = subs.map(sub => subscriptionCardHtml(sub)).join("");
+        wireSubscriptionCancelButtons(list, false);
+
+    } catch (err) {
+        console.error(err);
+        block.classList.remove("hidden");
+        list.innerHTML = `<p class="checkout-note">Could not load your subscriptions right now.</p>`;
+    }
+
+}
+
+async function loadAdminSubscribers() {
+
+    const list = document.getElementById("adminSubscribersList");
+
+    if (!list) {
+        return;
+    }
+
+    const subs = await sendSubscriptionRequest("/api/admin/subscriptions", "GET");
+
+    if (!Array.isArray(subs) || subs.length === 0) {
+        list.innerHTML = `<p class="checkout-note">No subscribers yet.</p>`;
+        return;
+    }
+
+    const active = subs.filter(s => s.status === "active").length;
+    list.innerHTML = `<p class="checkout-note"><strong>${active}</strong> active subscriber${active === 1 ? "" : "s"}.</p>`
+        + subs.map(sub => subscriptionCardHtml(sub, { owner: true })).join("");
+    wireSubscriptionCancelButtons(list, true);
+
+}
+
+function wireSubscriptionCancelButtons(list, owner) {
+
+    list.querySelectorAll("[data-cancel-sub]").forEach(button => {
+
+        button.addEventListener("click", async () => {
+
+            const card = button.closest("[data-sub-id]");
+            const id = card ? card.dataset.subId : "";
+
+            const question = owner
+                ? "Cancel this customer's subscription? PayPal will stop charging them. Boxes they already paid for still need to ship. This can't be undone."
+                : "Cancel your subscription? You won't be charged again. Any box you've already paid for will still ship. This can't be undone.";
+
+            if (!id || !confirm(question)) {
+                return;
+            }
+
+            button.disabled = true;
+            button.textContent = "Cancelling…";
+
+            try {
+
+                const response = await fetch(owner ? `/api/admin/subscriptions/${encodeURIComponent(id)}/cancel` : `/api/subscriptions/${encodeURIComponent(id)}/cancel`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", ...authHeaders() }
+                });
+
+                const data = await response.json().catch(() => ({}));
+
+                if (!response.ok) {
+                    throw new Error(data.error || "Could not cancel. Please try again.");
+                }
+
+                if (owner) {
+                    await loadAdminSubscribers();
+                } else {
+                    await loadMySubscriptions();
+                }
+
+            } catch (err) {
+                alert(err.message);
+                button.disabled = false;
+                button.textContent = "Cancel subscription";
+            }
+
+        });
 
     });
 

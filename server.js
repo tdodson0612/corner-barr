@@ -3030,6 +3030,7 @@ require("./data/guestReviews")(app, { express, requireOwner, supabaseAdmin, crea
 require("./data/subscriptions")(app, { requireOwner, supabaseAdmin });
 registerPickupRoutes(app, { requireOwner });
 registerReceiptRoutes(app);
+require("./data/customers").registerCustomerRoutes(app, { requireOwner });
 giftCards.registerGiftCardRoutes(app, {
     requireOwner,
     getAuthContext,
@@ -3046,7 +3047,7 @@ const subscriptionBilling = createSubscriptionBilling({
     getPayPalAccessToken,
     paypalApiBase: PAYPAL_API_BASE
 });
-registerSubscriptionBillingRoutes(app, { requireLogin, supabaseAdmin, billing: subscriptionBilling });
+registerSubscriptionBillingRoutes(app, { requireLogin, requireOwner, supabaseAdmin, billing: subscriptionBilling });
 subscriptionBilling.startBackgroundSync();
 require("./data/signupAlerts").startSignupAlerts();
 giftCards.startGiftCardSender();

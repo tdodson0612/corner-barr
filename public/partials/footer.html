@@ -5,6 +5,27 @@
 
     <footer class="site-footer">
 
+        <!-- Email signup (update 35). js/shared.js > EMAIL SIGNUP BOX -->
+        <div class="footer-signup">
+
+            <div class="footer-signup-text">
+                <h3>Get new items, sales &amp; discount codes</h3>
+                <p>A few emails a year from Ashley. Unsubscribe anytime.</p>
+            </div>
+
+            <form class="footer-signup-form" id="newsletterForm" novalidate>
+                <label class="sr-only" for="newsletterEmail">Your email</label>
+                <input id="newsletterEmail" type="email" maxlength="200" placeholder="Your email" autocomplete="email" required>
+                <label class="sr-only" for="newsletterName">Your first name (optional)</label>
+                <input id="newsletterName" type="text" maxlength="100" placeholder="First name (optional)" autocomplete="given-name">
+                <input type="text" name="website" id="newsletterWebsite" tabindex="-1" autocomplete="off" class="footer-signup-trap" aria-hidden="true">
+                <button type="submit" id="newsletterButton">Sign Up</button>
+            </form>
+
+            <p class="footer-signup-message" id="newsletterMessage" aria-live="polite"></p>
+
+        </div>
+
         <div class="footer-inner">
 
 

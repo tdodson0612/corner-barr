@@ -29,6 +29,7 @@ const CODE_PATTERN = /^GIFT-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const OWNER_ADDRESS = process.env.OWNER_EMAIL || "Ashley@cornerbarr.com";
 
 const DEFAULT_SETTINGS = {
     min_amount: 10,
@@ -1042,7 +1043,7 @@ function registerGiftCardRoutes(app, deps) {
             return res.status(502).json({ error: "Could not load gift cards." });
         }
 
-        res.json((data || []).map(card => ({ ...card, receiptUrl: card.source === "giveaway" ? null : giftReceiptUrl(card.id) })));
+        res.json((data || []).map(card => ({ ...card, receiptUrl: card.source === "purchase" ? giftReceiptUrl(card.id) : null })));
 
     });
 
@@ -1104,6 +1105,12 @@ function registerGiftCardRoutes(app, deps) {
         }
 
         const target = { ...card, ...updates };
+        const targetEmail = target.send_to === "recipient" ? target.recipient_email : target.buyer_email;
+
+        if (!targetEmail || !EMAIL_PATTERN.test(String(targetEmail))) {
+            return res.status(400).json({ error: "Please type the email address to send it to." });
+        }
+
         const ok = await emailGiftCard(target, { to: target.send_to });
 
         if (!ok) {
@@ -1125,6 +1132,123 @@ function registerGiftCardRoutes(app, deps) {
         }
 
         res.json({ ...(data || target), receiptUrl: giftReceiptUrl(card.id), sentTo: target.send_to === "recipient" ? target.recipient_email : target.buyer_email });
+
+    });
+
+    // Ashley makes a free gift card by hand (paid in cash or Venmo, a prize,
+    // a gift...). She can email it now, on a day she picks, or not at all
+    // (she gives the code out herself).
+    app.post("/api/admin/gift-cards", requireOwner, async (req, res) => {
+
+        const b = req.body || {};
+        const errors = [];
+
+        const amount = Number(b.amount);
+        const recipientName = cleanText(b.recipientName, 100);
+        const recipientEmail = cleanText(b.recipientEmail, 200).toLowerCase();
+        const fromName = cleanText(b.fromName, 100) || "Corner Barr";
+        const message = cleanText(b.message, 500);
+        const sendWhen = ["now", "date", "none"].includes(b.sendWhen) ? b.sendWhen : "none";
+        const note = cleanText(b.note, 200);
+        let sendOn = null;
+
+        if (!Number.isFinite(amount) || toCents(amount) <= 0 || toCents(amount) > 100000) {
+            errors.push("Amount must be $0.01 to $1,000.");
+        } else if (Math.abs(amount * 100 - toCents(amount)) > 1e-6) {
+            errors.push("Please use dollars and cents only (like 25 or 25.50).");
+        }
+
+        if (recipientEmail && !EMAIL_PATTERN.test(recipientEmail)) {
+            errors.push("That email address doesn't look right.");
+        }
+
+        if (sendWhen !== "none" && !recipientEmail) {
+            errors.push("Type their email address to email it (or choose \"Don't email it\").");
+        }
+
+        if (sendWhen === "date") {
+
+            const day = cleanText(b.sendOn, 10);
+            const today = todayInOregon();
+
+            if (!isRealDate(day)) {
+                errors.push("Please choose the day to send it.");
+            } else if (day <= today) {
+                errors.push("Pick a day after today, or choose \"Email it now\".");
+            } else if (day > addDays(today, 366)) {
+                errors.push("The send date must be within the next year.");
+            } else {
+                sendOn = day;
+            }
+
+        }
+
+        if (errors.length > 0) {
+            return res.status(400).json({ error: errors.join(" ") });
+        }
+
+        const value = centsToDollars(toCents(amount));
+
+        let card = null;
+        let lastError = null;
+
+        for (let attempt = 0; attempt < 5 && !card; attempt++) {
+
+            const { data, error } = await supabaseAdmin
+                .from("gift_cards")
+                .insert({
+                    code: generateGiftCode(),
+                    source: "manual",
+                    amount_paid: 0,
+                    bonus_amount: 0,
+                    initial_balance: value,
+                    balance: value,
+                    buyer_name: fromName,
+                    buyer_email: String(OWNER_ADDRESS).toLowerCase(),
+                    send_to: "recipient",
+                    recipient_name: recipientName,
+                    recipient_email: recipientEmail || null,
+                    message,
+                    // "Don't email it": a far-off date so it's never sent by itself
+                    // (the "Send now" button still works any time).
+                    send_on: sendWhen === "now" ? null : (sendWhen === "date" ? sendOn : "2099-12-31")
+                })
+                .select(CARD_COLUMNS)
+                .single();
+
+            if (!error) {
+                card = data;
+            } else {
+                lastError = error;
+                if (error.code !== "23505") break;
+            }
+
+        }
+
+        if (!card) {
+            console.error("Making a gift card by hand failed:", lastError);
+            return res.status(502).json({ error: "Could not make the gift card. Please try again." });
+        }
+
+        const { error: historyError } = await supabaseAdmin.from("gift_card_transactions").insert({
+            gift_card_id: card.id,
+            kind: "adjust",
+            amount: value,
+            balance_after: value,
+            note: note ? `Made by hand: ${note}` : "Made by hand in Manage Shop"
+        });
+
+        if (historyError) {
+            console.error("Gift card history not saved (card is fine):", card.id, historyError);
+        }
+
+        let emailed = false;
+
+        if (sendWhen === "now") {
+            emailed = await sendGiftCardIfUnsent(card.id);
+        }
+
+        res.json({ ...card, emailed, receiptUrl: null });
 
     });
 
